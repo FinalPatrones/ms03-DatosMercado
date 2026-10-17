@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db03 MongoDB (`mdb_mercado`) · db04 redis-cache |
 | Externos | ext02 Alpaca Market Data (principal) · ext03 Alpha Vantage y ext04 Polygon.io (alternos) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -73,6 +73,18 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 - **PV-01:** cobertura de LSE, TSE y ASX.
 - **PV-05:** cuotas vigentes de Alpha Vantage y Polygon.io.
 - El catálogo tiene una diferencia entre las figuras y la ficha: las figuras llaman a este servicio "Monitor y Estadística de Mercado" y dan el cálculo estadístico como su responsabilidad central. Este README toma ambas descripciones; hay que unificarlas en el catálogo.
+
+## Ejecución local
+
+Esqueleto con Gin v1.12.0 (Go 1.25). El punto de entrada es `cmd/servidor/main.go`, con un endpoint `GET /salud`.
+
+```bash
+go test ./...             # pruebas
+go run ./cmd/servidor     # levanta el servicio en http://localhost:8080 (variable PUERTO)
+curl localhost:8080/salud
+```
+
+Requiere Go 1.25 o superior.
 
 ## Referencias
 
