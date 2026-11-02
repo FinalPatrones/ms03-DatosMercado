@@ -9,8 +9,8 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Go · Gin |
 | Almacenamiento | db03 MongoDB (`mdb_mercado`) · db04 redis-cache |
 | Externos | ext02 Alpaca Market Data (principal) · ext03 Alpha Vantage y ext04 Polygon.io (alternos) |
-| Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Contratos | [contratos.md](contratos.md) |
+| Estado | Cotizaciones con caché en db04 (S3-11, HU-20). Streaming, histórico y estadísticas pendientes. |
 
 ## Qué hace
 
@@ -69,22 +69,53 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 
 ## Pendientes
 
-- Con el plan gratuito de Alpaca, el tiempo real proviene de **IEX** (una sola bolsa), no del consolidado SIP.
+- Con el plan gratuito de Alpaca, los precios provienen de **IEX** (una sola bolsa), no del consolidado SIP. Las cotizaciones lo indican con `fuente: "alpaca-iex"`.
+- **Capitalización:** Alpaca no la entrega; en el Sprint 3 va `null` (ver [apunte](docs/apuntes/2026-11-02-cotizaciones-con-cache.md)).
 - **PV-01:** cobertura de LSE, TSE y ASX.
 - **PV-05:** cuotas vigentes de Alpha Vantage y Polygon.io.
 - El catálogo tiene una diferencia entre las figuras y la ficha: las figuras llaman a este servicio "Monitor y Estadística de Mercado" y dan el cálculo estadístico como su responsabilidad central. Este README toma ambas descripciones; hay que unificarlas en el catálogo.
 
+## Estructura
+
+| Paquete | Qué hace |
+|---|---|
+| `internal/cotizaciones` | Dominio: modelo `Cotizacion`, puertos `ProveedorCotizaciones` y `Cache`, validación de tickers y el servicio con caché y respaldo. |
+| `internal/proveedores/alpaca` | Adaptador de ext02 (snapshots REST, una llamada por lote). Capa anticorrupción. |
+| `internal/proveedores/falso` | Proveedor en memoria para pruebas y desarrollo local. |
+| `internal/cache` | `cot:{ticker}` en Redis (db04) y una caché en memoria para local. |
+| `internal/api` | Rutas Gin y formato de respuesta (montos como texto con 2 decimales). |
+| `internal/app` | Configuración por variables de entorno y armado del servicio. |
+
+## Configuración
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `PUERTO` | `8080` | Puerto HTTP. |
+| `REDIS_CACHE_URL` | vacío → caché en memoria | db04. En la VPS llega en `ms03.datos.env` (inf05). |
+| `PROVEEDOR_COTIZACIONES` | `alpaca` | `alpaca` o `falso` (precios de ejemplo; solo local y pruebas). |
+| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | Llaves de Alpaca Market Data. Van en Infisical `/ms03`, **nunca en el código**. Sin ellas ms03 arranca, pero las cotizaciones responden 503. |
+| `ALPACA_DATA_URL` | `https://data.alpaca.markets` | URL de la API de datos. |
+| `ALPACA_FEED` | `iex` | `iex` (plan gratuito) o `sip` (pago). |
+| `ALPACA_AUTENTICACION_BASICA` | `false` | `true` si se usan llaves de Broker API (HTTP Basic) en lugar de las de Trading API. |
+| `COTIZACIONES_FRESCURA` | `10s` | Edad máxima para servir desde la caché sin consultar al proveedor. |
+| `COTIZACIONES_TTL_RESPALDO` | `24h` | Vida de `cot:{ticker}`: respaldo cuando el proveedor falla. |
+| `PROVEEDOR_TIMEOUT` | `2s` | Espera máxima a Alpaca. |
+
 ## Ejecución local
 
-Esqueleto con Gin v1.12.0 (Go 1.25). El punto de entrada es `cmd/servidor/main.go`, con un endpoint `GET /salud`.
+Requiere Go 1.25 o superior. El punto de entrada es `cmd/servidor/main.go`.
 
 ```bash
-go test ./...             # pruebas
-go run ./cmd/servidor     # levanta el servicio en http://localhost:8080 (variable PUERTO)
-curl localhost:8080/salud
+make local                # ms03 en http://localhost:8113 con el proveedor falso y caché en memoria
+curl "localhost:8113/cotizaciones?tickers=AAPL,MSFT"
+
+make calidad              # go build, go vet, staticcheck, golangci-lint, pruebas y cobertura >= 80 %
+make integracion          # colección Postman (postman/) contra ms03 con el proveedor falso
 ```
 
-Requiere Go 1.25 o superior.
+Con llaves reales: `ALPACA_API_KEY_ID=… ALPACA_API_SECRET_KEY=… go run ./cmd/servidor`.
+
+Si tu Go es más nuevo que el que soportan staticcheck y golangci-lint fijados en el `Makefile`, corre con `GOTOOLCHAIN=go1.25.14 make calidad` (lo mismo que usa el CI).
 
 ## Referencias
 

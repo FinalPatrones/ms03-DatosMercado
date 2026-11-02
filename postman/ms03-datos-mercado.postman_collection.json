@@ -1,0 +1,249 @@
+{
+  "info": {
+    "name": "ms03 Datos de Mercado — cotizaciones",
+    "description": "Pruebas de HU-20 (S3-11): cotizaciones con caché en db04. En local corre contra ms03 con PROVEEDOR_COTIZACIONES=falso (make integracion). En la VPS usa el entorno vps: baseUrl termina en /api y token es un JWT de ms01; las peticiones pasan por inf01.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Salud",
+      "request": {
+        "method": "GET",
+        "url": "{{saludUrl}}",
+        "header": [],
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 ok', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().estado).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lote del dashboard (AAPL, MSFT)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones?tickers=AAPL,MSFT",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con las dos cotizaciones en orden', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.cotizaciones.map((c) => c.ticker)).to.eql(['AAPL', 'MSFT']);",
+              "  pm.expect(d.noEncontrados).to.eql([]);",
+              "  pm.expect(d.noDisponibles).to.eql([]);",
+              "});",
+              "pm.test('esquema de la cotización (montos como texto con 2 decimales)', () => {",
+              "  const c = d.cotizaciones[0];",
+              "  const precio = /^-?\\d+\\.\\d{2}$/;",
+              "  ['ultimoPrecio'].forEach((k) => pm.expect(c[k]).to.match(precio));",
+              "  ['bid', 'ask', 'spread', 'cierreAnterior', 'variacion', 'variacionPct'].forEach((k) => {",
+              "    pm.expect(c).to.have.property(k);",
+              "    if (c[k] !== null) pm.expect(c[k]).to.match(precio);",
+              "  });",
+              "  pm.expect(c.volumen).to.be.a('number');",
+              "  pm.expect(c).to.have.property('capitalizacion');",
+              "  pm.expect(c.desactualizado).to.eql(false);",
+              "  pm.expect(new Date(c.obtenidoEn).toString()).to.not.eql('Invalid Date');",
+              "  pm.expect(new Date(c.precioEn).toString()).to.not.eql('Invalid Date');",
+              "  pm.expect(c.fuente).to.be.a('string');",
+              "});",
+              "pm.collectionVariables.set('obtenidoEnAAPL', d.cotizaciones[0].obtenidoEn);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lote otra vez: sale de la caché",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones?tickers=AAPL,MSFT",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con la misma hora de consulta al proveedor (no volvió a Alpaca)', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.cotizaciones[0].obtenidoEn).to.eql(pm.collectionVariables.get('obtenidoEnAAPL'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Una cotización",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones/aapl",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const c = pm.response.json();",
+              "pm.test('200 con el ticker en mayúsculas', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(c.ticker).to.eql('AAPL');",
+              "  pm.expect(c.ultimoPrecio).to.be.a('string');",
+              "});",
+              "pm.test('spread = ask − bid', () => {",
+              "  if (c.bid !== null && c.ask !== null) {",
+              "    pm.expect(Math.round((parseFloat(c.ask) - parseFloat(c.bid)) * 100)).to.eql(Math.round(parseFloat(c.spread) * 100));",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Indicadores",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/acciones/MSFT/indicadores",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con volumen, variación y capitalización', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.ticker).to.eql('MSFT');",
+              "  pm.expect(d.volumen).to.be.a('number');",
+              "  ['variacion', 'variacionPct', 'capitalizacion', 'obtenidoEn', 'desactualizado'].forEach((k) => pm.expect(d).to.have.property(k));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ticker desconocido no tumba el lote",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones?tickers=AAPL,ZZZZ",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con AAPL y ZZZZ en noEncontrados', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.cotizaciones.map((c) => c.ticker)).to.eql(['AAPL']);",
+              "  pm.expect(d.noEncontrados).to.eql(['ZZZZ']);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ticker desconocido → 404",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones/ZZZZ",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404 ticker_no_encontrado', () => {",
+              "  pm.response.to.have.status(404);",
+              "  pm.expect(pm.response.json().error).to.eql('ticker_no_encontrado');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ticker inválido → 400",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones?tickers=AAPL,BRK1",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 ticker_invalido', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().error).to.eql('ticker_invalido');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sin tickers → 400",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/cotizaciones",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 tickers_requeridos', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().error).to.eql('tickers_requeridos');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "obtenidoEnAAPL",
+      "value": ""
+    }
+  ]
+}

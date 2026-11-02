@@ -1,25 +1,40 @@
 package main
 
 import (
-	"log"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
-	"github.com/gin-gonic/gin"
+	"github.com/FinalPatrones/ms03-DatosMercado/internal/app"
 )
 
 func main() {
-	r := gin.Default()
-
-	r.GET("/salud", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"servicio": "ms03", "estado": "ok"})
-	})
-
-	puerto := os.Getenv("PUERTO")
-	if puerto == "" {
-		puerto = "8080"
+	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	slog.SetDefault(log)
+	if err := ejecutar(log); err != nil {
+		log.Error("ms03 detenido", "error", err)
+		os.Exit(1)
 	}
-	if err := r.Run(":" + puerto); err != nil {
-		log.Fatal(err)
+}
+
+func ejecutar(log *slog.Logger) error {
+	cfg, err := app.ConfigDesdeEntorno(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("configuración inválida: %w", err)
 	}
+	handler, cerrar, err := app.Construir(cfg, log)
+	if err != nil {
+		return err
+	}
+	defer cerrar()
+
+	srv := &http.Server{Addr: ":" + cfg.Puerto, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	log.Info("ms03 escuchando", "puerto", cfg.Puerto, "proveedor", cfg.Proveedor, "feed", cfg.Alpaca.Feed)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
