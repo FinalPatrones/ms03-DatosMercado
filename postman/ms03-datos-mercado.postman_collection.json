@@ -238,6 +238,39 @@
           }
         }
       ]
+    },
+    {
+      "name": "Documentación OpenAPI",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con OpenAPI 3 y las rutas de ms03', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.openapi).to.match(/^3\\./);",
+              "  ['/cotizaciones', '/cotizaciones/{ticker}', '/acciones/{ticker}/indicadores'].forEach((r) => pm.expect(d.paths).to.have.property(r));",
+              "  pm.expect(d.components.securitySchemes.jwt.scheme).to.eql('bearer');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{docsUrl}}/openapi.json",
+          "host": [
+            "{{docsUrl}}"
+          ],
+          "path": [
+            "openapi.json"
+          ]
+        }
+      }
     }
   ],
   "variable": [

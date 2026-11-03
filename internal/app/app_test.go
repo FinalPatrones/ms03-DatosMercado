@@ -47,6 +47,25 @@ func TestConfigDesdeVariables(t *testing.T) {
 	}
 }
 
+func TestConfigOAuth2(t *testing.T) {
+	cfg, err := ConfigDesdeEntorno(entorno(map[string]string{
+		"ALPACA_CLIENT_ID": "c", "ALPACA_CLIENT_SECRET": "s",
+		"ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets", "ALPACA_AUTH_URL": "https://authx.sandbox.alpaca.markets",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Alpaca.ClientID != "c" || cfg.Alpaca.ClientSecret != "s" ||
+		cfg.Alpaca.URLAuth != "https://authx.sandbox.alpaca.markets" {
+		t.Fatalf("config: %+v", cfg.Alpaca)
+	}
+	if _, err := ConfigDesdeEntorno(entorno(map[string]string{
+		"ALPACA_CLIENT_ID": "c", "ALPACA_CLIENT_SECRET": "s", "ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets",
+	})); err == nil || !strings.Contains(err.Error(), "mismo entorno") {
+		t.Fatalf("datos de sandbox con tokens de producción debía fallar: %v", err)
+	}
+}
+
 func TestConfigInvalida(t *testing.T) {
 	for _, vars := range []map[string]string{
 		{"PROVEEDOR_COTIZACIONES": "polygon"},
@@ -72,7 +91,9 @@ func TestConstruirConRedisYFalso(t *testing.T) {
 	}
 	defer cerrar()
 
-	for ruta, esperado := range map[string]string{"/salud": `"estado":"ok"`, "/cotizaciones?tickers=AAPL": `"AAPL"`} {
+	for ruta, esperado := range map[string]string{
+		"/salud": `"estado":"ok"`, "/cotizaciones?tickers=AAPL": `"AAPL"`, "/docs/openapi.json": `"openapi":"3.`,
+	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, ruta, nil))
 		if w.Code != 200 || !strings.Contains(w.Body.String(), esperado) {
