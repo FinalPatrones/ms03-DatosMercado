@@ -16,6 +16,8 @@
 | GET | `/historico/{ticker}?rango=&intervalo=` | JWT | Serie histórica OHLCV para gráficos. |
 | GET | `/acciones/{ticker}/indicadores` | JWT | Volumen, variación y capitalización. **Implementado.** |
 | GET | `/admin/proveedor/estado` | JWT · administrador | Salud de la conexión y consumo de cuota del proveedor. |
+| GET | `/docs/openapi.json` | Sin JWT | Especificación OpenAPI 3, generada desde el código. **Implementado.** |
+| GET | `/docs/` | Sin JWT | Swagger UI. Detrás de inf01: `/ms03/docs/` solo por la IP, con `X-Forwarded-Prefix: /ms03`. **Implementado.** |
 
 > `/acciones/{ticker}` (sin sufijo) pertenece a ms02. En inf01 hay que enrutar `/api/acciones/{ticker}/indicadores` hacia ms03.
 
@@ -112,6 +114,6 @@ Mismas reglas y códigos que `/cotizaciones/{ticker}`.
 
 | ID | API | Uso |
 |---|---|---|
-| ext02 | Alpaca Market Data | Snapshots REST (`GET /v2/stocks/snapshots`, feed IEX) para las cotizaciones; streaming por WebSocket y barras históricas más adelante (principal). |
+| ext02 | Alpaca Market Data | Snapshots REST (`GET /v2/stocks/snapshots`, feed IEX) para las cotizaciones; streaming por WebSocket y barras históricas más adelante (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). |
 | ext03 | Alpha Vantage | Histórico e indicadores (alterno). |
 | ext04 | Polygon.io | REST y WebSocket (alterno). |

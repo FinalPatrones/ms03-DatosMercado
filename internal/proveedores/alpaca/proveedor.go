@@ -22,14 +22,28 @@ import (
 // URLPorDefecto es la API de datos de mercado de Alpaca.
 const URLPorDefecto = "https://data.alpaca.markets"
 
-// ErrSinCredenciales: faltan las llaves de Alpaca en la configuración.
-var ErrSinCredenciales = errors.New("alpaca: faltan ALPACA_API_KEY_ID y ALPACA_API_SECRET_KEY")
+// ErrSinCredenciales: faltan las credenciales de Alpaca en la configuración.
+var ErrSinCredenciales = errors.New(
+	"alpaca: faltan ALPACA_CLIENT_ID y ALPACA_CLIENT_SECRET (o ALPACA_API_KEY_ID y ALPACA_API_SECRET_KEY)")
 
-// Config del adaptador.
+// Config del adaptador. Hay dos formas de autenticarse:
+//
+//   - OAuth2 client credentials (ClientID y ClientSecret): credenciales de la
+//     Broker API, las mismas de ms05. Es la que se usa en Acciones UD: con ellas
+//     Basic y las cabeceras APCA-* responden 401.
+//   - Llaves de la Trading API (KeyID y SecretKey) en las cabeceras APCA-*, o en
+//     HTTP Basic con AutenticacionBasica.
+//
+// Si están ClientID y ClientSecret, se usa OAuth2.
 type Config struct {
-	URLBase   string
-	KeyID     string
-	SecretKey string
+	URLBase string
+	// URLAuth es el servidor de tokens OAuth2; debe ser del mismo entorno que
+	// URLBase (sandbox con sandbox).
+	URLAuth      string
+	ClientID     string
+	ClientSecret string
+	KeyID        string
+	SecretKey    string
 	// Feed: "iex" en el plan gratuito (una sola bolsa), "sip" con suscripción.
 	Feed string
 	// AutenticacionBasica usa HTTP Basic en lugar de las cabeceras APCA-*
@@ -41,7 +55,8 @@ type Config struct {
 
 // Proveedor consulta GET /v2/stocks/snapshots?symbols=A,B,C.
 type Proveedor struct {
-	cfg Config
+	cfg   Config
+	token *fuenteToken // nil si no se usa OAuth2
 }
 
 // Nuevo crea el adaptador completando los valores por defecto.
@@ -56,7 +71,32 @@ func Nuevo(cfg Config) *Proveedor {
 	if cfg.Cliente == nil {
 		cfg.Cliente = &http.Client{Timeout: 5 * time.Second}
 	}
-	return &Proveedor{cfg: cfg}
+	if cfg.URLAuth == "" {
+		cfg.URLAuth = URLAuthPorDefecto
+	}
+	p := &Proveedor{cfg: cfg}
+	if cfg.ClientID != "" && cfg.ClientSecret != "" {
+		p.token = &fuenteToken{
+			url: strings.TrimRight(cfg.URLAuth, "/"), clientID: cfg.ClientID, clientSecret: cfg.ClientSecret,
+			cliente: cfg.Cliente, ahora: time.Now,
+		}
+	}
+	return p
+}
+
+// Autenticacion dice qué método usará el adaptador: "oauth2", "basica",
+// "cabeceras" o "ninguna" (faltan credenciales).
+func (p *Proveedor) Autenticacion() string {
+	switch {
+	case p.token != nil:
+		return "oauth2"
+	case p.cfg.KeyID == "" || p.cfg.SecretKey == "":
+		return "ninguna"
+	case p.cfg.AutenticacionBasica:
+		return "basica"
+	default:
+		return "cabeceras"
+	}
 }
 
 // Formato de Alpaca (solo los campos que se usan).
@@ -84,28 +124,23 @@ type barra struct {
 
 // Cotizaciones hace una sola petición para todo el lote.
 func (p *Proveedor) Cotizaciones(ctx context.Context, tickers []string) ([]cotizaciones.Cotizacion, error) {
-	if p.cfg.KeyID == "" || p.cfg.SecretKey == "" {
+	if p.Autenticacion() == "ninguna" {
 		return nil, ErrSinCredenciales
 	}
 	consulta := url.Values{}
 	consulta.Set("symbols", strings.Join(tickers, ","))
 	consulta.Set("feed", p.cfg.Feed)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		p.cfg.URLBase+"/v2/stocks/snapshots?"+consulta.Encode(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("alpaca: armar petición: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if p.cfg.AutenticacionBasica {
-		req.SetBasicAuth(p.cfg.KeyID, p.cfg.SecretKey)
-	} else {
-		req.Header.Set("APCA-API-KEY-ID", p.cfg.KeyID)
-		req.Header.Set("APCA-API-SECRET-KEY", p.cfg.SecretKey)
-	}
+	direccion := p.cfg.URLBase + "/v2/stocks/snapshots?" + consulta.Encode()
 
-	resp, err := p.cfg.Cliente.Do(req)
+	resp, err := p.pedir(ctx, direccion)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && p.token != nil {
+		// El token pudo revocarse o vencer antes de lo anunciado: se pide uno nuevo una vez.
+		_ = resp.Body.Close()
+		p.token.invalidar()
+		resp, err = p.pedir(ctx, direccion)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("alpaca: %w", err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -129,6 +164,33 @@ func (p *Proveedor) Cotizaciones(ctx context.Context, tickers []string) ([]cotiz
 		salida = append(salida, traducir(t, s, fuente))
 	}
 	return salida, nil
+}
+
+// pedir hace el GET autenticado según la configuración.
+func (p *Proveedor) pedir(ctx context.Context, direccion string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, direccion, nil)
+	if err != nil {
+		return nil, fmt.Errorf("alpaca: armar petición: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	switch p.Autenticacion() {
+	case "oauth2":
+		token, err := p.token.obtener(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	case "basica":
+		req.SetBasicAuth(p.cfg.KeyID, p.cfg.SecretKey)
+	default:
+		req.Header.Set("APCA-API-KEY-ID", p.cfg.KeyID)
+		req.Header.Set("APCA-API-SECRET-KEY", p.cfg.SecretKey)
+	}
+	resp, err := p.cfg.Cliente.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("alpaca: %w", err)
+	}
+	return resp, nil
 }
 
 // traducir es la capa anticorrupción: snapshot de Alpaca → Cotizacion.

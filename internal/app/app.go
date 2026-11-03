@@ -44,10 +44,13 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		Proveedor: strings.ToLower(valor("PROVEEDOR_COTIZACIONES", "alpaca")),
 		RedisURL:  valor("REDIS_CACHE_URL", ""),
 		Alpaca: alpaca.Config{
-			URLBase:   valor("ALPACA_DATA_URL", alpaca.URLPorDefecto),
-			KeyID:     valor("ALPACA_API_KEY_ID", ""),
-			SecretKey: valor("ALPACA_API_SECRET_KEY", ""),
-			Feed:      valor("ALPACA_FEED", "iex"),
+			URLBase:      valor("ALPACA_DATA_URL", alpaca.URLPorDefecto),
+			URLAuth:      valor("ALPACA_AUTH_URL", alpaca.URLAuthPorDefecto),
+			ClientID:     valor("ALPACA_CLIENT_ID", ""),
+			ClientSecret: valor("ALPACA_CLIENT_SECRET", ""),
+			KeyID:        valor("ALPACA_API_KEY_ID", ""),
+			SecretKey:    valor("ALPACA_API_SECRET_KEY", ""),
+			Feed:         valor("ALPACA_FEED", "iex"),
 		},
 		Cotizaciones: cotizaciones.ConfigPorDefecto(),
 	}
@@ -77,7 +80,16 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 	if cfg.Proveedor != "alpaca" && cfg.Proveedor != "falso" {
 		return cfg, fmt.Errorf("PROVEEDOR_COTIZACIONES: %q no es válido (alpaca o falso)", cfg.Proveedor)
 	}
+	// Un token del sandbox no sirve en producción ni al revés (responde 401).
+	if cfg.Alpaca.ClientID != "" && esSandbox(cfg.Alpaca.URLBase) != esSandbox(cfg.Alpaca.URLAuth) {
+		return cfg, fmt.Errorf("ALPACA_DATA_URL (%s) y ALPACA_AUTH_URL (%s) deben ser del mismo entorno (sandbox o producción)",
+			cfg.Alpaca.URLBase, cfg.Alpaca.URLAuth)
+	}
 	return cfg, nil
+}
+
+func esSandbox(url string) bool {
+	return strings.Contains(strings.ToLower(url), ".sandbox.")
 }
 
 // Construir arma el router. cerrar libera la conexión a Redis.
@@ -88,11 +100,15 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		log.Warn("PROVEEDOR_COTIZACIONES=falso: se sirven precios de ejemplo, no reales")
 		proveedor = falso.ConDatosDeEjemplo()
 	default:
-		if cfg.Alpaca.KeyID == "" || cfg.Alpaca.SecretKey == "" {
+		a := alpaca.Nuevo(cfg.Alpaca)
+		if a.Autenticacion() == "ninguna" {
 			// Se arranca igual para no romper el despliegue; las consultas responderán 503.
-			log.Error("faltan ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY: las cotizaciones no estarán disponibles")
+			log.Error("faltan ALPACA_CLIENT_ID / ALPACA_CLIENT_SECRET (o las llaves ALPACA_API_*): " +
+				"las cotizaciones no estarán disponibles")
+		} else {
+			log.Info("proveedor Alpaca", "autenticacion", a.Autenticacion(), "datos", cfg.Alpaca.URLBase)
 		}
-		proveedor = alpaca.Nuevo(cfg.Alpaca)
+		proveedor = a
 	}
 
 	cerrar = func() {}
@@ -118,5 +134,9 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		c.JSON(http.StatusOK, gin.H{"servicio": "ms03", "estado": "ok"})
 	})
 	api.Registrar(r, servicio)
+	if err := api.RegistrarDocs(r); err != nil {
+		cerrar()
+		return nil, nil, fmt.Errorf("documentación OpenAPI: %w", err)
+	}
 	return r, cerrar, nil
 }
