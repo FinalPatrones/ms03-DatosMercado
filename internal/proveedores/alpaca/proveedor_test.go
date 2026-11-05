@@ -3,10 +3,12 @@ package alpaca_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,5 +142,99 @@ func TestURLInvalidaYServidorCaido(t *testing.T) {
 	p = alpaca.Nuevo(alpaca.Config{URLBase: url, KeyID: "id", SecretKey: "secreto"})
 	if _, err := p.Cotizaciones(context.Background(), []string{"AAPL"}); err == nil {
 		t.Fatal("se esperaba error con el servidor caído")
+	}
+}
+
+// alpacaOAuth simula el servidor de tokens y el de datos en un mismo httptest.
+// datos401 hace que las primeras N consultas de datos respondan 401.
+type alpacaOAuth struct {
+	tokens, consultas atomic.Int32
+	datos401          int32
+	cuerpo            []byte
+}
+
+func (a *alpacaOAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/v1/oauth2/token":
+		n := a.tokens.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"tok-%d","expires_in":899,"token_type":"Bearer"}`, n)
+	case "/v2/stocks/snapshots":
+		n := a.consultas.Add(1)
+		if n <= a.datos401 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer tok-") ||
+			r.Header.Get("APCA-API-KEY-ID") != "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write(a.cuerpo)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func proveedorOAuth(url string) *alpaca.Proveedor {
+	return alpaca.Nuevo(alpaca.Config{URLBase: url, URLAuth: url, ClientID: "cliente", ClientSecret: "secreto",
+		KeyID: "ignorada", SecretKey: "ignorada"})
+}
+
+func TestOAuth2PideUnTokenYLoReutiliza(t *testing.T) {
+	a := &alpacaOAuth{cuerpo: ejemplo(t)}
+	s := servidor(t, a.ServeHTTP)
+	p := proveedorOAuth(s.URL)
+	if p.Autenticacion() != "oauth2" {
+		t.Fatalf("con client id debía usar oauth2, usa %s", p.Autenticacion())
+	}
+	for range 3 {
+		lista, err := p.Cotizaciones(context.Background(), []string{"AAPL"})
+		if err != nil || len(lista) != 1 {
+			t.Fatalf("%v %v", lista, err)
+		}
+	}
+	if a.tokens.Load() != 1 || a.consultas.Load() != 3 {
+		t.Fatalf("se esperaba 1 token para 3 consultas: %d tokens, %d consultas", a.tokens.Load(), a.consultas.Load())
+	}
+}
+
+func TestOAuth2Ante401RenuevaElTokenUnaVez(t *testing.T) {
+	a := &alpacaOAuth{cuerpo: ejemplo(t), datos401: 1}
+	s := servidor(t, a.ServeHTTP)
+	lista, err := proveedorOAuth(s.URL).Cotizaciones(context.Background(), []string{"AAPL"})
+	if err != nil || len(lista) != 1 || a.tokens.Load() != 2 {
+		t.Fatalf("debía renovar el token y reintentar: %v %v, %d tokens", lista, err, a.tokens.Load())
+	}
+
+	a = &alpacaOAuth{cuerpo: ejemplo(t), datos401: 5}
+	s = servidor(t, a.ServeHTTP)
+	if _, err := proveedorOAuth(s.URL).Cotizaciones(context.Background(), []string{"AAPL"}); err == nil ||
+		!strings.Contains(err.Error(), "401") || a.consultas.Load() != 2 {
+		t.Fatalf("con 401 persistente se reintenta una sola vez: %v, %d consultas", err, a.consultas.Load())
+	}
+}
+
+func TestOAuth2SinTokenNoConsultaDatos(t *testing.T) {
+	var consultas atomic.Int32
+	s := servidor(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/stocks/snapshots" {
+			consultas.Add(1)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	_, err := proveedorOAuth(s.URL).Cotizaciones(context.Background(), []string{"AAPL"})
+	if err == nil || !strings.Contains(err.Error(), "servidor de tokens respondió 401") || consultas.Load() != 0 {
+		t.Fatalf("se esperaba el error del token sin consultar datos: %v, %d consultas", err, consultas.Load())
+	}
+}
+
+func TestMetodoDeAutenticacion(t *testing.T) {
+	casos := map[string]alpaca.Config{
+		"ninguna":   {},
+		"cabeceras": {KeyID: "id", SecretKey: "s"},
+		"basica":    {KeyID: "id", SecretKey: "s", AutenticacionBasica: true},
+		"oauth2":    {ClientID: "c", ClientSecret: "s"},
+	}
+	for esperado, cfg := range casos {
+		if got := alpaca.Nuevo(cfg).Autenticacion(); got != esperado {
+			t.Errorf("%+v: se esperaba %s, llegó %s", cfg, esperado, got)
+		}
 	}
 }

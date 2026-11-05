@@ -16,6 +16,8 @@
 | GET | `/historico/{ticker}?rango=1D\|1S\|1M\|3M\|1A` | JWT | Serie histórica OHLCV con promedio, mínimo y máximo para el gráfico del detalle. **Implementado.** |
 | GET | `/acciones/{ticker}/indicadores` | JWT | Volumen, variación y capitalización. **Implementado.** |
 | GET | `/admin/proveedor/estado` | JWT · administrador | Salud de la conexión y consumo de cuota del proveedor. |
+| GET | `/docs/openapi.json` | Sin JWT | Especificación OpenAPI 3, generada desde el código. **Implementado.** |
+| GET | `/docs/` | Sin JWT | Swagger UI. Detrás de inf01: `/ms03/docs/` solo por la IP, con `X-Forwarded-Prefix: /ms03`. **Implementado.** |
 
 > `/acciones/{ticker}` (sin sufijo) pertenece a ms02. En inf01 hay que enrutar `/api/acciones/{ticker}/indicadores` hacia ms03.
 
@@ -157,6 +159,6 @@ Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:
 
 | ID | API | Uso |
 |---|---|---|
-| ext02 | Alpaca Market Data | OAuth2 client credentials (`authx`); snapshots (`GET /v2/stocks/snapshots`) y barras (`GET /v2/stocks/{t}/bars`) REST, feed IEX. Streaming por WebSocket más adelante (principal). |
+| ext02 | Alpaca Market Data | Snapshots (`GET /v2/stocks/snapshots`) para las cotizaciones y barras (`GET /v2/stocks/{t}/bars`) para el histórico, REST con feed IEX; streaming por WebSocket más adelante (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). |
 | ext03 | Alpha Vantage | Histórico e indicadores (alterno). |
 | ext04 | Polygon.io | REST y WebSocket (alterno). |

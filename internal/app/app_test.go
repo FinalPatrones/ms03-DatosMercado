@@ -41,11 +41,30 @@ func TestConfigDesdeVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Puerto != "9000" || cfg.Proveedor != "falso" || cfg.Alpaca.ModoAutenticacion() != "oauth2" ||
+	if cfg.Puerto != "9000" || cfg.Proveedor != "falso" || cfg.Alpaca.ClientID != "id" ||
 		cfg.Alpaca.URLAuth != "https://authx.sandbox.alpaca.markets" || cfg.Historico.TimeoutProveedor != 8*time.Second ||
 		cfg.Cotizaciones.Frescura != 15*time.Second || cfg.Cotizaciones.TTLRespaldo != 12*time.Hour ||
 		cfg.Cotizaciones.TimeoutProveedor != 1500*time.Millisecond {
 		t.Fatalf("config: %+v", cfg)
+	}
+}
+
+func TestConfigOAuth2(t *testing.T) {
+	cfg, err := ConfigDesdeEntorno(entorno(map[string]string{
+		"ALPACA_CLIENT_ID": "c", "ALPACA_CLIENT_SECRET": "s",
+		"ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets", "ALPACA_AUTH_URL": "https://authx.sandbox.alpaca.markets",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Alpaca.ClientID != "c" || cfg.Alpaca.ClientSecret != "s" ||
+		cfg.Alpaca.URLAuth != "https://authx.sandbox.alpaca.markets" {
+		t.Fatalf("config: %+v", cfg.Alpaca)
+	}
+	if _, err := ConfigDesdeEntorno(entorno(map[string]string{
+		"ALPACA_CLIENT_ID": "c", "ALPACA_CLIENT_SECRET": "s", "ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets",
+	})); err == nil || !strings.Contains(err.Error(), "mismo entorno") {
+		t.Fatalf("datos de sandbox con tokens de producción debía fallar: %v", err)
 	}
 }
 
@@ -76,6 +95,7 @@ func TestConstruirConRedisYFalso(t *testing.T) {
 
 	for ruta, esperado := range map[string]string{
 		"/salud": `"estado":"ok"`, "/cotizaciones?tickers=AAPL": `"AAPL"`, "/historico/AAPL?rango=1M": `"promedio"`,
+		"/docs/openapi.json": `"openapi":"3.`,
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, ruta, nil))

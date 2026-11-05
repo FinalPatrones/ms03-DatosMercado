@@ -137,19 +137,6 @@ func TestOAuthTokenSinAccessToken(t *testing.T) {
 	}
 }
 
-func TestModoAutenticacion(t *testing.T) {
-	casos := map[string]alpaca.Config{
-		"oauth2":  {ClientID: "c", ClientSecret: "s", KeyID: "k", SecretKey: "s"},
-		"llaves":  {KeyID: "k", SecretKey: "s"},
-		"ninguna": {ClientID: "c"},
-	}
-	for esperado, cfg := range casos {
-		if got := cfg.ModoAutenticacion(); got != esperado {
-			t.Errorf("%+v → %s, se esperaba %s", cfg, got, esperado)
-		}
-	}
-}
-
 func TestBarrasConPaginacion(t *testing.T) {
 	var consultas []string
 	_, p := nuevoAlpacaFalso(t, 900, func(w http.ResponseWriter, r *http.Request) {

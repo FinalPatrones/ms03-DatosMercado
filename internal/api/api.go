@@ -35,45 +35,55 @@ func Registrar(r gin.IRouter, s Consultor) {
 type manejador struct{ s Consultor }
 
 // CotizacionJSON es el esquema público de una cotización (ver contratos.md).
+// Las etiquetas example y description alimentan la especificación OpenAPI (docs.go);
+// los ejemplos son datos ficticios.
 type CotizacionJSON struct {
-	Ticker         string    `json:"ticker"`
-	UltimoPrecio   string    `json:"ultimoPrecio"`
-	PrecioEn       time.Time `json:"precioEn"`
-	Bid            *string   `json:"bid"`
-	Ask            *string   `json:"ask"`
-	Spread         *string   `json:"spread"`
-	Volumen        int64     `json:"volumen"`
-	CierreAnterior *string   `json:"cierreAnterior"`
-	Variacion      *string   `json:"variacion"`
-	VariacionPct   *string   `json:"variacionPct"`
-	Capitalizacion *string   `json:"capitalizacion"`
-	Fuente         string    `json:"fuente"`
-	ObtenidoEn     time.Time `json:"obtenidoEn"`
-	Desactualizado bool      `json:"desactualizado"`
+	Ticker         string    `json:"ticker" example:"AAPL" description:"Ticker en mayúsculas."`
+	UltimoPrecio   string    `json:"ultimoPrecio" example:"227.48" description:"Precio del último trade, texto con 2 decimales."`
+	PrecioEn       time.Time `json:"precioEn" example:"2026-10-30T19:59:59Z" description:"Hora del último trade (con el mercado cerrado, la del cierre)."`
+	Bid            *string   `json:"bid" example:"227.45" description:"Mejor oferta de compra; null si no hay."`
+	Ask            *string   `json:"ask" example:"227.52" description:"Mejor oferta de venta; null si no hay."`
+	Spread         *string   `json:"spread" example:"0.07" description:"ask − bid; null si falta alguno."`
+	Volumen        int64     `json:"volumen" example:"1843210" description:"Volumen del día en el feed del proveedor."`
+	CierreAnterior *string   `json:"cierreAnterior" example:"225.10" description:"Cierre de la sesión anterior; null si no hay."`
+	Variacion      *string   `json:"variacion" example:"2.38" description:"ultimoPrecio − cierreAnterior."`
+	VariacionPct   *string   `json:"variacionPct" example:"1.06" description:"Variación en porcentaje (1.06 = 1,06 %)."`
+	Capitalizacion *string   `json:"capitalizacion" description:"Capitalización en dólares enteros; null mientras no haya proveedor (HU-20 CA2)."`
+	Fuente         string    `json:"fuente" example:"alpaca-iex" description:"Proveedor y feed."`
+	ObtenidoEn     time.Time `json:"obtenidoEn" example:"2026-11-02T15:00:00Z" description:"Cuándo ms03 consultó al proveedor."`
+	Desactualizado bool      `json:"desactualizado" example:"false" description:"true si el proveedor falló y es el último dato guardado."`
 }
 
 // IndicadoresJSON es el esquema de /acciones/{ticker}/indicadores.
 type IndicadoresJSON struct {
-	Ticker         string    `json:"ticker"`
-	Volumen        int64     `json:"volumen"`
-	Variacion      *string   `json:"variacion"`
-	VariacionPct   *string   `json:"variacionPct"`
+	Ticker         string    `json:"ticker" example:"MSFT"`
+	Volumen        int64     `json:"volumen" example:"912034"`
+	Variacion      *string   `json:"variacion" example:"-2.65"`
+	VariacionPct   *string   `json:"variacionPct" example:"-0.61"`
 	Capitalizacion *string   `json:"capitalizacion"`
-	ObtenidoEn     time.Time `json:"obtenidoEn"`
-	Desactualizado bool      `json:"desactualizado"`
+	ObtenidoEn     time.Time `json:"obtenidoEn" example:"2026-11-02T15:00:00Z"`
+	Desactualizado bool      `json:"desactualizado" example:"false"`
 }
 
 // LoteJSON es la respuesta de GET /cotizaciones?tickers=.
 type LoteJSON struct {
-	Cotizaciones  []CotizacionJSON `json:"cotizaciones"`
-	NoEncontrados []string         `json:"noEncontrados"`
-	NoDisponibles []string         `json:"noDisponibles"`
+	Cotizaciones  []CotizacionJSON `json:"cotizaciones" description:"En el orden pedido, frescas o desactualizadas."`
+	NoEncontrados []string         `json:"noEncontrados" example:"[\"ZZZZ\"]" description:"El proveedor respondió pero no conoce el ticker."`
+	NoDisponibles []string         `json:"noDisponibles" example:"[]" description:"El proveedor falló y el ticker nunca se había guardado."`
 }
 
 // ErrorJSON es el cuerpo de los errores.
 type ErrorJSON struct {
-	Error   string `json:"error"`
-	Mensaje string `json:"mensaje"`
+	Error   string `json:"error" example:"ticker_invalido" description:"Código estable del error."`
+	Mensaje string `json:"mensaje" example:"tickers inválidos (solo letras, de 1 a 5): BRK1"`
+}
+
+// NoDisponibleJSON es el 503 de GET /cotizaciones?tickers=: además del error,
+// los tickers que no tienen ningún dato guardado.
+type NoDisponibleJSON struct {
+	Error         string   `json:"error" example:"proveedor_no_disponible"`
+	Mensaje       string   `json:"mensaje" example:"El proveedor de datos de mercado no responde…"`
+	NoDisponibles []string `json:"noDisponibles" example:"[\"AAPL\"]"`
 }
 
 func (h *manejador) varias(c *gin.Context) {
@@ -92,10 +102,8 @@ func (h *manejador) varias(c *gin.Context) {
 		lote.Cotizaciones = append(lote.Cotizaciones, aJSON(q))
 	}
 	if errors.Is(err, cotizaciones.ErrProveedorNoDisponible) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error":         "proveedor_no_disponible",
-			"mensaje":       mensajeNoDisponible,
-			"noDisponibles": lote.NoDisponibles,
+		c.JSON(http.StatusServiceUnavailable, NoDisponibleJSON{
+			Error: "proveedor_no_disponible", Mensaje: mensajeNoDisponible, NoDisponibles: lote.NoDisponibles,
 		})
 		return
 	}

@@ -81,10 +81,10 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 |---|---|
 | `internal/cotizaciones` | Dominio: modelo `Cotizacion`, puertos `ProveedorCotizaciones` y `Cache`, validación de tickers y el servicio con caché y respaldo. |
 | `internal/historico` | Dominio del histórico: rangos (1D, 1S, 1M, 3M, 1A), filtro de sesión regular, estadísticas y servicio con caché `hist:{ticker}:{rango}`. |
-| `internal/proveedores/alpaca` | Adaptador de ext02: token OAuth2, snapshots y barras REST. Capa anticorrupción. |
+| `internal/proveedores/alpaca` | Adaptador de ext02: token OAuth2 en caché, snapshots y barras REST (una llamada por lote). Capa anticorrupción. |
 | `internal/proveedores/falso` | Proveedor en memoria para pruebas y desarrollo local. |
 | `internal/cache` | `cot:{ticker}` en Redis (db04) y una caché en memoria para local. |
-| `internal/api` | Rutas Gin y formato de respuesta (montos como texto con 2 decimales). |
+| `internal/api` | Rutas Gin y formato de respuesta (montos como texto con 2 decimales). `docs.go`: especificación OpenAPI 3 generada desde los DTO y Swagger UI. |
 | `internal/app` | Configuración por variables de entorno y armado del servicio. |
 
 ## Configuración
@@ -94,10 +94,11 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 | `PUERTO` | `8080` | Puerto HTTP. |
 | `REDIS_CACHE_URL` | vacío → caché en memoria | db04. En la VPS llega en `ms03.datos.env` (inf05). |
 | `PROVEEDOR_COTIZACIONES` | `alpaca` | `alpaca` o `falso` (precios de ejemplo; solo local y pruebas). |
-| `ALPACA_CLIENT_ID`, `ALPACA_CLIENT_SECRET` | — | Credenciales OAuth2 *client credentials* (las de Broker API de ms05). En Infisical `/ms03` son referencias a `${prod.ms05.…}`; **nunca van en el código**. Sin credenciales ms03 arranca, pero las consultas responden 503. |
-| `ALPACA_AUTH_URL` | `https://authx.alpaca.markets` | Servidor de tokens; en el sandbox, `https://authx.sandbox.alpaca.markets`. Si no trae ruta se le agrega `/v1/oauth2/token`. |
-| `ALPACA_DATA_URL` | `https://data.alpaca.markets` | API de datos; en el sandbox, `https://data.sandbox.alpaca.markets`. |
-| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | Alternativa: llaves de Trading API (cabeceras `APCA-*`). Solo se usan si no hay OAuth2. |
+| `ALPACA_CLIENT_ID`, `ALPACA_CLIENT_SECRET` | — | **Credenciales que se usan:** las de la Broker API (las mismas de ms05), por OAuth2 *client credentials*. En Infisical `/ms03` son referencias a `${prod.ms05.…}`; **nunca van en el código**. Si están, tienen prioridad sobre las llaves `ALPACA_API_*`. Sin ninguna, ms03 arranca, pero las consultas responden 503. |
+| `ALPACA_AUTH_URL` | `https://authx.alpaca.markets` | Servidor de tokens OAuth2 (se le agrega `/v1/oauth2/token`). En el sandbox: `https://authx.sandbox.alpaca.markets`. Debe ser del mismo entorno que `ALPACA_DATA_URL` (si no, ms03 no arranca). El token se pide al arrancar. |
+| `ALPACA_DATA_URL` | `https://data.alpaca.markets` | URL de la API de datos. En el sandbox: `https://data.sandbox.alpaca.markets`. |
+| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | Alternativa: llaves de una cuenta de la Trading API, en las cabeceras `APCA-*`. Con las credenciales de la Broker API responden 401. |
+| `ALPACA_AUTENTICACION_BASICA` | `false` | `true` para mandar las llaves `ALPACA_API_*` por HTTP Basic. |
 | `ALPACA_FEED` | `iex` | `iex` (plan gratuito) o `sip` (pago). |
 | `COTIZACIONES_FRESCURA` | `10s` | Edad máxima para servir desde la caché sin consultar al proveedor. |
 | `COTIZACIONES_TTL_RESPALDO` | `24h` | Vida de `cot:{ticker}`: respaldo cuando el proveedor falla. |
@@ -116,13 +117,18 @@ make calidad              # go build, go vet, staticcheck, golangci-lint, prueba
 make integracion          # colección Postman (postman/) contra ms03 con el proveedor falso
 ```
 
-Con Alpaca real (sandbox), sin escribir las llaves en ningún archivo:
+Con Alpaca real (sandbox), tomando las credenciales de Infisical sin escribirlas:
 
 ```bash
-ALPACA_AUTH_URL=https://authx.sandbox.alpaca.markets ALPACA_DATA_URL=https://data.sandbox.alpaca.markets \
-  ALPACA_CLIENT_ID=… ALPACA_CLIENT_SECRET=… PUERTO=8113 go run ./cmd/servidor
+infisical run --env prod --path /ms03 -- go run ./cmd/servidor
 curl "localhost:8113/historico/AAPL?rango=3M"
 ```
+
+O pasándolas como variables de entorno en la misma línea (`ALPACA_AUTH_URL=… ALPACA_DATA_URL=… ALPACA_CLIENT_ID=… ALPACA_CLIENT_SECRET=… go run ./cmd/servidor`); nunca en un archivo versionado.
+
+Documentación de la API: `http://localhost:8113/docs/` (Swagger UI) y `/docs/openapi.json`. Detrás de inf01 se publica como `/ms03/docs/`, solo por la IP.
+
+Sin Go instalado, cualquier meta corre en Docker: `docker run --rm -v "$PWD":/src -w /src golang:1.25 make calidad`.
 
 Si tu Go es más nuevo que el que soportan staticcheck y golangci-lint fijados en el `Makefile`, corre con `GOTOOLCHAIN=go1.25.14 make calidad` (lo mismo que usa el CI).
 
