@@ -30,6 +30,11 @@ type peticionTicker struct {
 	Ticker string `path:"ticker" example:"AAPL" pattern:"^[A-Za-z]{1,5}$" description:"Ticker (solo letras, de 1 a 5)."`
 }
 
+type peticionHistorico struct {
+	Ticker string `path:"ticker" example:"AAPL" pattern:"^[A-Za-z]{1,5}$" description:"Ticker (solo letras, de 1 a 5)."`
+	Rango  string `query:"rango" enum:"1D,1S,1M,3M,1A" default:"1M" description:"1D: última sesión en barras de 5 min · 1S: 7 días en barras de 1 h · 1M, 3M y 1A: barras diarias."`
+}
+
 type respuestaDoc struct {
 	estado      int
 	cuerpo      any
@@ -38,8 +43,10 @@ type respuestaDoc struct {
 
 type operacionDoc struct {
 	metodo, ruta, resumen, descripcion string
-	peticion                           any
-	respuestas                         []respuestaDoc
+	// etiqueta agrupa la operación en Swagger UI; vacía es "Cotizaciones".
+	etiqueta   string
+	peticion   any
+	respuestas []respuestaDoc
 }
 
 var (
@@ -84,6 +91,20 @@ var operaciones = []operacionDoc{
 			errorTicker, errorNoEncontrado, errorProveedor,
 		},
 	},
+	{
+		metodo: http.MethodGet, ruta: "/historico/{ticker}", etiqueta: "Histórico",
+		resumen: "Histórico de precios con promedio, mínimo y máximo",
+		descripcion: "Barras OHLCV del rango para el gráfico del detalle de la acción (UI-INV-03). Las intradía solo incluyen " +
+			"la sesión regular (9:30–16:00 en Nueva York). `promedio` es la media de los cierres; `minimo` y `maximo`, el precio más " +
+			"bajo y más alto negociados. Caché `hist:{ticker}:{rango}`; si el proveedor falla, el último guardado con `desactualizado: true`.",
+		peticion: new(peticionHistorico),
+		respuestas: []respuestaDoc{
+			{http.StatusOK, new(HistoricoJSON), "Histórico."},
+			{http.StatusBadRequest, new(ErrorJSON), "Rango (`rango_invalido`) o ticker (`ticker_invalido`) inválido."},
+			{http.StatusNotFound, new(ErrorJSON), "No hay barras para el ticker en ese rango (`sin_historico`)."},
+			errorProveedor,
+		},
+	},
 }
 
 // Especificacion genera el JSON OpenAPI 3 de ms03.
@@ -106,7 +127,11 @@ func Especificacion() ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("openapi %s %s: %w", op.metodo, op.ruta, err)
 		}
-		oc.SetTags("Cotizaciones")
+		etiqueta := op.etiqueta
+		if etiqueta == "" {
+			etiqueta = "Cotizaciones"
+		}
+		oc.SetTags(etiqueta)
 		oc.SetSummary(op.resumen)
 		oc.SetDescription(op.descripcion)
 		oc.AddSecurity(esquemaJWT)

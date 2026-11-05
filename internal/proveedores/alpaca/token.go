@@ -20,6 +20,11 @@ const URLAuthPorDefecto = "https://authx.alpaca.markets"
 // expire en medio de una consulta.
 const margenRenovacion = time.Minute
 
+// esperaToken: el token se pide con su propio plazo, independiente del de la
+// consulta (2 s). En frío authx puede tardar más de 2 s; así el token queda
+// guardado para la siguiente consulta aunque la actual se corte.
+const esperaToken = 5 * time.Second
+
 // fuenteToken obtiene y guarda el token OAuth2 (client credentials) de la
 // Broker API. Alpaca lo emite por 15 min; se reutiliza hasta poco antes de
 // vencer en lugar de pedir uno por consulta.
@@ -49,6 +54,9 @@ func (f *fuenteToken) obtener(ctx context.Context) (string, error) {
 	if f.token != "" && f.ahora().Before(f.vence.Add(-margenRenovacion)) {
 		return f.token, nil
 	}
+
+	ctx, cancelar := context.WithTimeout(context.WithoutCancel(ctx), esperaToken)
+	defer cancelar()
 
 	formulario := url.Values{}
 	formulario.Set("grant_type", "client_credentials")

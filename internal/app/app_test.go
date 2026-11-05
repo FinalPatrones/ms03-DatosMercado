@@ -33,14 +33,16 @@ func TestConfigPorDefecto(t *testing.T) {
 
 func TestConfigDesdeVariables(t *testing.T) {
 	cfg, err := ConfigDesdeEntorno(entorno(map[string]string{
-		"PUERTO": "9000", "PROVEEDOR_COTIZACIONES": "FALSO", "ALPACA_API_KEY_ID": "id",
-		"ALPACA_API_SECRET_KEY": "s", "ALPACA_AUTENTICACION_BASICA": "true",
+		"PUERTO": "9000", "PROVEEDOR_COTIZACIONES": "FALSO", "ALPACA_CLIENT_ID": "id",
+		"ALPACA_CLIENT_SECRET": "s", "ALPACA_AUTH_URL": "https://authx.sandbox.alpaca.markets",
+		"ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets", "HISTORICO_TIMEOUT": "8s",
 		"COTIZACIONES_FRESCURA": "15s", "COTIZACIONES_TTL_RESPALDO": "12h", "PROVEEDOR_TIMEOUT": "1500ms",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Puerto != "9000" || cfg.Proveedor != "falso" || !cfg.Alpaca.AutenticacionBasica ||
+	if cfg.Puerto != "9000" || cfg.Proveedor != "falso" || cfg.Alpaca.ClientID != "id" ||
+		cfg.Alpaca.URLAuth != "https://authx.sandbox.alpaca.markets" || cfg.Historico.TimeoutProveedor != 8*time.Second ||
 		cfg.Cotizaciones.Frescura != 15*time.Second || cfg.Cotizaciones.TTLRespaldo != 12*time.Hour ||
 		cfg.Cotizaciones.TimeoutProveedor != 1500*time.Millisecond {
 		t.Fatalf("config: %+v", cfg)
@@ -71,7 +73,7 @@ func TestConfigInvalida(t *testing.T) {
 		{"PROVEEDOR_COTIZACIONES": "polygon"},
 		{"COTIZACIONES_FRESCURA": "diez"},
 		{"PROVEEDOR_TIMEOUT": "-1s"},
-		{"ALPACA_AUTENTICACION_BASICA": "quizá"},
+		{"HISTORICO_TIMEOUT": "0s"},
 	} {
 		if _, err := ConfigDesdeEntorno(entorno(vars)); err == nil {
 			t.Errorf("se esperaba error con %v", vars)
@@ -92,7 +94,8 @@ func TestConstruirConRedisYFalso(t *testing.T) {
 	defer cerrar()
 
 	for ruta, esperado := range map[string]string{
-		"/salud": `"estado":"ok"`, "/cotizaciones?tickers=AAPL": `"AAPL"`, "/docs/openapi.json": `"openapi":"3.`,
+		"/salud": `"estado":"ok"`, "/cotizaciones?tickers=AAPL": `"AAPL"`, "/historico/AAPL?rango=1M": `"promedio"`,
+		"/docs/openapi.json": `"openapi":"3.`,
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, ruta, nil))
@@ -100,7 +103,7 @@ func TestConstruirConRedisYFalso(t *testing.T) {
 			t.Fatalf("%s → %d %s", ruta, w.Code, w.Body.String())
 		}
 	}
-	if !mr.Exists("cot:AAPL") {
+	if !mr.Exists("cot:AAPL") || !mr.Exists("hist:AAPL:1M") {
 		t.Fatal("no se guardó en Redis")
 	}
 }

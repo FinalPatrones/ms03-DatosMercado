@@ -13,7 +13,7 @@
 |---|---|---|---|
 | GET | `/cotizaciones/{ticker}` | JWT | Última cotización desde la caché. **Implementado.** |
 | GET | `/cotizaciones?tickers=A,B,C` | JWT | Cotizaciones de varias acciones (la usa el dashboard). **Implementado.** |
-| GET | `/historico/{ticker}?rango=&intervalo=` | JWT | Serie histórica OHLCV para gráficos. |
+| GET | `/historico/{ticker}?rango=1D\|1S\|1M\|3M\|1A` | JWT | Serie histórica OHLCV con promedio, mínimo y máximo para el gráfico del detalle. **Implementado.** |
 | GET | `/acciones/{ticker}/indicadores` | JWT | Volumen, variación y capitalización. **Implementado.** |
 | GET | `/admin/proveedor/estado` | JWT · administrador | Salud de la conexión y consumo de cuota del proveedor. |
 | GET | `/docs/openapi.json` | Sin JWT | Especificación OpenAPI 3, generada desde el código. **Implementado.** |
@@ -91,6 +91,51 @@ Mismas reglas y códigos que `/cotizaciones/{ticker}`.
 
 `cot:{ticker}` → JSON del modelo interno con **toda la precisión** del proveedor (montos como texto decimal, p. ej. `"227.4812"`) y TTL de 24 h. La lee ms06; para saber si está fresca debe mirar `obtenidoEn`, no la existencia de la clave.
 
+## Histórico (gráfico del detalle de la acción)
+
+### `GET /historico/{ticker}?rango=1M`
+
+`rango` es opcional (por defecto `1M`) y no distingue mayúsculas.
+
+| Rango | `intervalo` | Contenido |
+|---|---|---|
+| `1D` | `5Min` | Última sesión con operaciones (con el mercado cerrado, la del último día hábil). |
+| `1S` | `1Hour` | Últimos 7 días. |
+| `1M` · `3M` · `1A` | `1Day` | Último mes, 3 meses o 12 meses. |
+
+Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:00 en Nueva York; se omite el pre y post mercado de IEX. Los precios vienen ajustados por *splits*.
+
+```json
+{
+  "ticker": "AAPL", "rango": "3M", "intervalo": "1Day",
+  "desde": "2026-08-06T04:00:00Z", "hasta": "2026-11-04T05:00:00Z",
+  "barras": [
+    { "t": "2026-11-04T05:00:00Z", "apertura": "341.88", "maximo": "354.47", "minimo": "341.01", "cierre": "349.56", "volumen": 2407575 }
+  ],
+  "estadisticas": {
+    "promedio": "329.21",
+    "minimo": "300.59", "minimoEn": "2026-08-12T04:00:00Z",
+    "maximo": "354.47", "maximoEn": "2026-11-04T05:00:00Z",
+    "variacion": "37.11", "variacionPct": "11.88"
+  },
+  "fuente": "alpaca-iex", "obtenidoEn": "2026-11-05T04:04:19Z", "desactualizado": false
+}
+```
+
+- `promedio`: media de los precios de **cierre** del rango.
+- `minimo` / `maximo`: el precio más bajo y el más alto **negociados** en el rango (mínimos y máximos de las barras), con la hora de esa barra.
+- `variacion` / `variacionPct`: del primer cierre al último.
+- Montos como texto con 2 decimales; horas en RFC 3339 UTC.
+
+| Código | Cuándo |
+|---|---|
+| 200 | Hay barras: frescas o, si Alpaca falla, las guardadas con `desactualizado: true`. |
+| 400 | `rango_invalido` o `ticker_invalido`. |
+| 404 | `sin_historico`: Alpaca respondió pero no hay barras (ticker desconocido). |
+| 503 | `proveedor_no_disponible`: Alpaca no responde y no hay nada guardado. |
+
+**Caché:** `hist:{ticker}:{rango}` en db04, con TTL de 24 h como respaldo. Se considera fresco 1 min en `1D`, 5 min en `1S` y 1 h en los demás.
+
 ## Canal de tiempo real (Redis Pub/Sub, db04)
 
 | Canal | Contenido | Suscriptores |
@@ -114,6 +159,6 @@ Mismas reglas y códigos que `/cotizaciones/{ticker}`.
 
 | ID | API | Uso |
 |---|---|---|
-| ext02 | Alpaca Market Data | Snapshots REST (`GET /v2/stocks/snapshots`, feed IEX) para las cotizaciones; streaming por WebSocket y barras históricas más adelante (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). |
+| ext02 | Alpaca Market Data | Snapshots (`GET /v2/stocks/snapshots`) para las cotizaciones y barras (`GET /v2/stocks/{t}/bars`) para el histórico, REST con feed IEX; streaming por WebSocket más adelante (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). |
 | ext03 | Alpha Vantage | Histórico e indicadores (alterno). |
 | ext04 | Polygon.io | REST y WebSocket (alterno). |

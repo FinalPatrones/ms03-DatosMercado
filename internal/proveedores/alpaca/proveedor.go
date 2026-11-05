@@ -1,6 +1,7 @@
-// Package alpaca es el adaptador de ext02 Alpaca Market Data para el puerto
-// cotizaciones.ProveedorCotizaciones. Traduce los snapshots de Alpaca al
-// modelo interno; el formato de Alpaca no sale de este paquete.
+// Package alpaca es el adaptador de ext02 Alpaca Market Data para los puertos
+// cotizaciones.ProveedorCotizaciones e historico.ProveedorHistorico. Traduce
+// los snapshots y las barras de Alpaca al modelo interno; el formato de Alpaca
+// no sale de este paquete.
 package alpaca
 
 import (
@@ -53,7 +54,7 @@ type Config struct {
 	Cliente *http.Client
 }
 
-// Proveedor consulta GET /v2/stocks/snapshots?symbols=A,B,C.
+// Proveedor consulta los snapshots y las barras de la API de datos de Alpaca.
 type Proveedor struct {
 	cfg   Config
 	token *fuenteToken // nil si no se usa OAuth2
@@ -101,10 +102,10 @@ func (p *Proveedor) Autenticacion() string {
 
 // Formato de Alpaca (solo los campos que se usan).
 type snapshot struct {
-	LatestTrade  *trade `json:"latestTrade"`
-	LatestQuote  *quote `json:"latestQuote"`
-	DailyBar     *barra `json:"dailyBar"`
-	PrevDailyBar *barra `json:"prevDailyBar"`
+	LatestTrade  *trade         `json:"latestTrade"`
+	LatestQuote  *quote         `json:"latestQuote"`
+	DailyBar     *barraSnapshot `json:"dailyBar"`
+	PrevDailyBar *barraSnapshot `json:"prevDailyBar"`
 }
 
 type trade struct {
@@ -117,20 +118,27 @@ type quote struct {
 	Ask decimal.Decimal `json:"ap"`
 }
 
-type barra struct {
+type barraSnapshot struct {
 	Cierre  decimal.Decimal `json:"c"`
 	Volumen decimal.Decimal `json:"v"`
 }
 
-// Cotizaciones hace una sola petición para todo el lote.
-func (p *Proveedor) Cotizaciones(ctx context.Context, tickers []string) ([]cotizaciones.Cotizacion, error) {
-	if p.Autenticacion() == "ninguna" {
-		return nil, ErrSinCredenciales
+// Calentar pide el token OAuth2 por adelantado, para que la primera consulta no
+// pague la conexión con el servidor de tokens. Sin OAuth2 no hace nada.
+func (p *Proveedor) Calentar(ctx context.Context) error {
+	if p.token == nil {
+		return nil
 	}
-	consulta := url.Values{}
-	consulta.Set("symbols", strings.Join(tickers, ","))
-	consulta.Set("feed", p.cfg.Feed)
-	direccion := p.cfg.URLBase + "/v2/stocks/snapshots?" + consulta.Encode()
+	_, err := p.token.obtener(ctx)
+	return err
+}
+
+// get hace un GET autenticado a la API de datos y decodifica el JSON en destino.
+func (p *Proveedor) get(ctx context.Context, ruta string, consulta url.Values, destino any) error {
+	if p.Autenticacion() == "ninguna" {
+		return ErrSinCredenciales
+	}
+	direccion := p.cfg.URLBase + ruta + "?" + consulta.Encode()
 
 	resp, err := p.pedir(ctx, direccion)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && p.token != nil {
@@ -140,21 +148,33 @@ func (p *Proveedor) Cotizaciones(ctx context.Context, tickers []string) ([]cotiz
 		resp, err = p.pedir(ctx, direccion)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		cuerpo, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return nil, fmt.Errorf("alpaca: respondió %d: %s", resp.StatusCode, strings.TrimSpace(string(cuerpo)))
+		return fmt.Errorf("alpaca: respondió %d: %s", resp.StatusCode, strings.TrimSpace(string(cuerpo)))
 	}
+	if err := json.NewDecoder(resp.Body).Decode(destino); err != nil {
+		return fmt.Errorf("alpaca: respuesta ilegible: %w", err)
+	}
+	return nil
+}
 
+func (p *Proveedor) fuente() string { return "alpaca-" + p.cfg.Feed }
+
+// Cotizaciones hace una sola petición (GET /v2/stocks/snapshots) para todo el lote.
+func (p *Proveedor) Cotizaciones(ctx context.Context, tickers []string) ([]cotizaciones.Cotizacion, error) {
+	consulta := url.Values{}
+	consulta.Set("symbols", strings.Join(tickers, ","))
+	consulta.Set("feed", p.cfg.Feed)
 	var snapshots map[string]*snapshot
-	if err := json.NewDecoder(resp.Body).Decode(&snapshots); err != nil {
-		return nil, fmt.Errorf("alpaca: respuesta ilegible: %w", err)
+	if err := p.get(ctx, "/v2/stocks/snapshots", consulta, &snapshots); err != nil {
+		return nil, err
 	}
 
-	fuente := "alpaca-" + p.cfg.Feed
+	fuente := p.fuente()
 	salida := make([]cotizaciones.Cotizacion, 0, len(snapshots))
 	for _, t := range tickers {
 		s := snapshots[t]

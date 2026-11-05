@@ -75,22 +75,6 @@ func TestTraduceSnapshotsAlModeloInterno(t *testing.T) {
 	}
 }
 
-func TestAutenticacionBasicaYFeedSIP(t *testing.T) {
-	s := servidor(t, func(w http.ResponseWriter, r *http.Request) {
-		usuario, clave, ok := r.BasicAuth()
-		if !ok || usuario != "broker" || clave != "secreto" || r.URL.Query().Get("feed") != "sip" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	})
-	p := alpaca.Nuevo(alpaca.Config{URLBase: s.URL, KeyID: "broker", SecretKey: "secreto", Feed: "sip", AutenticacionBasica: true})
-	lista, err := p.Cotizaciones(context.Background(), []string{"AAPL"})
-	if err != nil || len(lista) != 0 {
-		t.Fatalf("%v %v", lista, err)
-	}
-}
-
 func TestErroresDelProveedor(t *testing.T) {
 	casos := []struct {
 		nombre    string
@@ -138,7 +122,7 @@ func TestRespetaElTimeoutDelContexto(t *testing.T) {
 func TestSinCredencialesNoLlamaAAlpaca(t *testing.T) {
 	llamado := false
 	s := servidor(t, func(http.ResponseWriter, *http.Request) { llamado = true })
-	p := alpaca.Nuevo(alpaca.Config{URLBase: s.URL})
+	p := alpaca.Nuevo(alpaca.Config{URLBase: s.URL, URLAuth: s.URL})
 	if _, err := p.Cotizaciones(context.Background(), []string{"AAPL"}); !errors.Is(err, alpaca.ErrSinCredenciales) {
 		t.Fatalf("se esperaba ErrSinCredenciales, llegó %v", err)
 	}

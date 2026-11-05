@@ -62,7 +62,7 @@ func ConLogger(l *slog.Logger) Opcion { return func(s *Servicio) { s.log = l } }
 
 // NuevoServicio crea el servicio.
 func NuevoServicio(p ProveedorCotizaciones, c Cache, cfg Config, opciones ...Opcion) *Servicio {
-	s := &Servicio{proveedor: p, cache: c, cfg: cfg, log: slog.Default(), ahora: time.Now}
+	s := &Servicio{proveedor: p, cache: c, cfg: cfg, log: slog.Default(), ahora: ahoraUTC}
 	for _, o := range opciones {
 		o(s)
 	}
@@ -176,3 +176,5 @@ func (s *Servicio) pedirAlProveedor(ctx context.Context, tickers []string) ([]Co
 	}
 	return v.([]Cotizacion), nil
 }
+
+func ahoraUTC() time.Time { return time.Now().UTC() }

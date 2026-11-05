@@ -15,13 +15,15 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [x] 02-nov · Documentación OpenAPI 3 generada desde los DTO (`/docs/openapi.json`) y Swagger UI embebido en `/docs/` con `X-Forwarded-Prefix` (§10). Petición en Postman.
 - [x] 02-nov · Probado de punta a punta con la imagen Docker, Redis real y Alpaca sandbox: Postman 10/10, caché y respaldo (HU-20 CA3) verificados.
 - [x] 02-nov · `docs/pr/` en el `.gitignore`.
+- [x] 04-nov · `GET /historico/{ticker}?rango=1D|1S|1M|3M|1A` con promedio, mínimo y máximo, y caché `hist:{ticker}:{rango}` (gráfico de UI-INV-03). Documentado en OpenAPI.
+- [x] 04-nov · El token OAuth2 se pide al arrancar y con su propio plazo de 5 s: en frío authx tardó más de 2 s y la primera consulta respondía 503.
+- [x] 04-nov · Variables de Alpaca en Infisical `/ms03` (referencias a `/ms05`) y ajuste de `inf05-Ansible/tests/integracion_infisical.yml` (en local, falta subirlo).
+- [x] 04-nov · El frontend ya consume ms03 (`FrontEnd`, rama `feat/frontend/cotizaciones-reales`): adapta el formato de `contratos.md` en `core/cotizaciones.ts`.
 
 ## Pendiente
 
-- [ ] **Credenciales en Infisical `/ms03`** y correr el workflow de Ansible: `ALPACA_CLIENT_ID` y `ALPACA_CLIENT_SECRET` (referenciadas desde `/ms05`), `ALPACA_AUTH_URL=https://authx.sandbox.alpaca.markets` y `ALPACA_DATA_URL=https://data.sandbox.alpaca.markets`. La carpeta `/ms03` todavía no existe, así que en la VPS las cotizaciones responderán 503 hasta crearla. El asistente no puede escribir en Infisical.
-- [ ] Ajustar `inf05-Ansible/tests/integracion_infisical.yml` (hoy espera `prueba_claves.ms03 == ['SECRET_APP']`) cuando se agreguen las llaves.
-- [ ] Capitalización de mercado (CA2 de HU-20): decidir con el equipo si se pide a Alpha Vantage (`OVERVIEW` → `MarketCapitalization`, caché de 24 h por la cuota diaria) o se deja para otro sprint. Hoy va `null`.
-- [ ] Acordar con el frontend (S3-12) el formato: su modelo usa `precio`, `actualizado`, `desactualizada`, números y `empresa`; ms03 responde según `contratos.md` (`ultimoPrecio`, `precioEn`, `desactualizado`, texto con 2 decimales, sin empresa, que es de ms02).
+- [ ] Correr el workflow de Ansible para que `ms03.env` de la VPS reciba las variables de Alpaca, y subir el ajuste de `inf05-Ansible/tests/integracion_infisical.yml`.
+- [ ] Capitalización de mercado (CA2 de HU-20): acordado el 04-nov dejarla en `null` este sprint. Opción futura: Alpha Vantage (`OVERVIEW` → `MarketCapitalization`) con caché de 24 h.
 - [ ] inf04: `location ^~ /ms03/docs/` en `nginx/acciones-ud-docs.conf` con `X-Forwarded-Prefix /ms03` y su enlace en el índice `/docs/` (§10).
 - [ ] AUD-197 (S4-03c): hoy `cot:{ticker}` se escribe al consultar, no "con cada tick". Para que exista para todas las acciones habilitadas hace falta el streaming (HU-23) o un refresco periódico de la lista de ms02.
 - [ ] Probar el WebSocket del sandbox (`stream.data.sandbox.alpaca.markets`) con el token OAuth2 antes de HU-23.
@@ -29,4 +31,4 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [ ] Caché negativa corta para tickers desconocidos (hoy cada petición con un ticker que no existe vuelve a preguntar a Alpaca).
 - [ ] `GET /admin/proveedor/estado`: salud de Alpaca y consumo de cuota.
 - [ ] Streaming por WebSocket y publicación en `ticks.{ticker}` (HU-23).
-- [ ] Histórico y estadísticas en db03 (S5-09).
+- [ ] Histórico persistente y estadísticas avanzadas en db03 (varianza, volatilidad, medias móviles; S5-09).

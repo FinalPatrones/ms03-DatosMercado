@@ -16,6 +16,7 @@ func routerConDocs(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	Registrar(r, nil)
+	RegistrarHistorico(r, nil)
 	if err := RegistrarDocs(r); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestEspecificacionOpenAPI3(t *testing.T) {
 		t.Fatalf("falta el esquema bearer: %+v", e.Comps.Security)
 	}
 	cuerpo := w.Body.String()
-	for _, debe := range []string{`"ultimoPrecio"`, `"noEncontrados"`, `"227.48"`, `"503"`, `"404"`, `"jwt":[]`} {
+	for _, debe := range []string{`"ultimoPrecio"`, `"noEncontrados"`, `"227.48"`, `"503"`, `"404"`, `"jwt":[]`, `"/historico/{ticker}"`, `"promedio"`} {
 		if !strings.Contains(cuerpo, debe) {
 			t.Errorf("la especificación no contiene %s", debe)
 		}
