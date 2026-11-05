@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "ms03 Datos de Mercado — cotizaciones",
-    "description": "Pruebas de HU-20 (S3-11): cotizaciones con caché en db04. En local corre contra ms03 con PROVEEDOR_COTIZACIONES=falso (make integracion). En la VPS usa el entorno vps: baseUrl termina en /api y token es un JWT de ms01; las peticiones pasan por inf01.",
+    "description": "Pruebas de HU-20 (S3-11): cotizaciones con caché en db04 e histórico con promedio, mínimo y máximo. En local corre contra ms03 con PROVEEDOR_COTIZACIONES=falso (make integracion). En la VPS usa el entorno vps: baseUrl termina en /api y token es un JWT de ms01; las peticiones pasan por inf01.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -233,6 +233,83 @@
               "pm.test('400 tickers_requeridos', () => {",
               "  pm.response.to.have.status(400);",
               "  pm.expect(pm.response.json().error).to.eql('tickers_requeridos');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Histórico 3 meses con estadísticas",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/historico/AAPL?rango=3M",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con barras diarias', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.ticker).to.eql('AAPL');",
+              "  pm.expect(d.intervalo).to.eql('1Day');",
+              "  pm.expect(d.barras.length).to.be.above(0);",
+              "});",
+              "pm.test('promedio, mínimo y máximo coherentes con las barras', () => {",
+              "  const e = d.estadisticas;",
+              "  const minimo = Math.min(...d.barras.map((b) => parseFloat(b.minimo)));",
+              "  const maximo = Math.max(...d.barras.map((b) => parseFloat(b.maximo)));",
+              "  pm.expect(parseFloat(e.minimo)).to.eql(minimo);",
+              "  pm.expect(parseFloat(e.maximo)).to.eql(maximo);",
+              "  pm.expect(parseFloat(e.promedio)).to.be.within(minimo, maximo);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Histórico de 1 día (5 min)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/historico/MSFT?rango=1D",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test('200 con barras de 5 minutos de una sola sesión', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(d.intervalo).to.eql('5Min');",
+              "  const dias = new Set(d.barras.map((b) => new Date(b.t).toLocaleDateString('en-US', { timeZone: 'America/New_York' })));",
+              "  pm.expect(dias.size).to.eql(1);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rango inválido → 400",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/historico/AAPL?rango=2Y",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 rango_invalido', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().error).to.eql('rango_invalido');",
               "});"
             ]
           }

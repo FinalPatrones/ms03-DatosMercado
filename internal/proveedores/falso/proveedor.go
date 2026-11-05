@@ -19,6 +19,8 @@ type Proveedor struct {
 	err     error
 	espera  time.Duration
 	llamado [][]string
+
+	llamadasBarras int
 }
 
 // Nuevo crea un proveedor con las cotizaciones dadas.

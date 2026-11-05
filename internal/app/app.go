@@ -2,10 +2,10 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +15,7 @@ import (
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/api"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/cache"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/cotizaciones"
+	"github.com/FinalPatrones/ms03-DatosMercado/internal/historico"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/alpaca"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/falso"
 )
@@ -29,6 +30,7 @@ type Config struct {
 	// RedisURL vacío → caché en memoria (solo para desarrollo local).
 	RedisURL     string
 	Cotizaciones cotizaciones.Config
+	Historico    historico.Config
 }
 
 // ConfigDesdeEntorno lee las variables de entorno con sus valores por defecto.
@@ -44,18 +46,17 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		Proveedor: strings.ToLower(valor("PROVEEDOR_COTIZACIONES", "alpaca")),
 		RedisURL:  valor("REDIS_CACHE_URL", ""),
 		Alpaca: alpaca.Config{
-			URLBase:   valor("ALPACA_DATA_URL", alpaca.URLPorDefecto),
-			KeyID:     valor("ALPACA_API_KEY_ID", ""),
-			SecretKey: valor("ALPACA_API_SECRET_KEY", ""),
-			Feed:      valor("ALPACA_FEED", "iex"),
+			URLBase:      valor("ALPACA_DATA_URL", alpaca.URLPorDefecto),
+			URLAuth:      valor("ALPACA_AUTH_URL", alpaca.URLAuthPorDefecto),
+			ClientID:     valor("ALPACA_CLIENT_ID", ""),
+			ClientSecret: valor("ALPACA_CLIENT_SECRET", ""),
+			KeyID:        valor("ALPACA_API_KEY_ID", ""),
+			SecretKey:    valor("ALPACA_API_SECRET_KEY", ""),
+			Feed:         valor("ALPACA_FEED", "iex"),
 		},
 		Cotizaciones: cotizaciones.ConfigPorDefecto(),
+		Historico:    historico.Config{TTLRespaldo: 24 * time.Hour, TimeoutProveedor: 5 * time.Second},
 	}
-	basica, err := strconv.ParseBool(valor("ALPACA_AUTENTICACION_BASICA", "false"))
-	if err != nil {
-		return cfg, fmt.Errorf("ALPACA_AUTENTICACION_BASICA: %w", err)
-	}
-	cfg.Alpaca.AutenticacionBasica = basica
 
 	duraciones := []struct {
 		clave   string
@@ -64,6 +65,7 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		{"COTIZACIONES_FRESCURA", &cfg.Cotizaciones.Frescura},
 		{"COTIZACIONES_TTL_RESPALDO", &cfg.Cotizaciones.TTLRespaldo},
 		{"PROVEEDOR_TIMEOUT", &cfg.Cotizaciones.TimeoutProveedor},
+		{"HISTORICO_TIMEOUT", &cfg.Historico.TimeoutProveedor},
 	}
 	for _, d := range duraciones {
 		if v := valor(d.clave, ""); v != "" {
@@ -82,24 +84,39 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 
 // Construir arma el router. cerrar libera la conexión a Redis.
 func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(), err error) {
-	var proveedor cotizaciones.ProveedorCotizaciones
+	var (
+		proveedor    cotizaciones.ProveedorCotizaciones
+		proveedorHis historico.ProveedorHistorico
+	)
 	switch cfg.Proveedor {
 	case "falso":
 		log.Warn("PROVEEDOR_COTIZACIONES=falso: se sirven precios de ejemplo, no reales")
-		proveedor = falso.ConDatosDeEjemplo()
+		f := falso.ConDatosDeEjemplo()
+		proveedor, proveedorHis = f, f
 	default:
-		if cfg.Alpaca.KeyID == "" || cfg.Alpaca.SecretKey == "" {
+		modo := cfg.Alpaca.ModoAutenticacion()
+		if modo == "ninguna" {
 			// Se arranca igual para no romper el despliegue; las consultas responderán 503.
-			log.Error("faltan ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY: las cotizaciones no estarán disponibles")
+			log.Error("faltan ALPACA_CLIENT_ID / ALPACA_CLIENT_SECRET: las cotizaciones no estarán disponibles")
 		}
-		proveedor = alpaca.Nuevo(cfg.Alpaca)
+		log.Info("proveedor Alpaca", "autenticacion", modo, "datos", cfg.Alpaca.URLBase, "feed", cfg.Alpaca.Feed)
+		a := alpaca.Nuevo(cfg.Alpaca)
+		proveedor, proveedorHis = a, a
+		go func() {
+			if err := a.Calentar(context.Background()); err != nil {
+				log.Warn("no se pudo obtener el token de Alpaca al arrancar; se reintenta en la primera consulta", "error", err)
+			}
+		}()
 	}
 
 	cerrar = func() {}
-	var c cotizaciones.Cache
+	var (
+		c  cotizaciones.Cache
+		ch historico.Cache
+	)
 	if cfg.RedisURL == "" {
 		log.Warn("REDIS_CACHE_URL vacío: se usa una caché en memoria (solo para desarrollo local)")
-		c = cache.NuevaMemoria()
+		c, ch = cache.NuevaMemoria(), cache.NuevoHistoricoMemoria()
 	} else {
 		opciones, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
@@ -107,10 +124,11 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		}
 		cliente := redis.NewClient(opciones)
 		cerrar = func() { _ = cliente.Close() }
-		c = cache.NuevoRedis(cliente)
+		c, ch = cache.NuevoRedis(cliente), cache.NuevoHistoricoRedis(cliente)
 	}
 
 	servicio := cotizaciones.NuevoServicio(proveedor, c, cfg.Cotizaciones, cotizaciones.ConLogger(log))
+	servicioHis := historico.NuevoServicio(proveedorHis, ch, cfg.Historico, historico.ConLogger(log))
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
@@ -118,5 +136,6 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		c.JSON(http.StatusOK, gin.H{"servicio": "ms03", "estado": "ok"})
 	})
 	api.Registrar(r, servicio)
+	api.RegistrarHistorico(r, servicioHis)
 	return r, cerrar, nil
 }

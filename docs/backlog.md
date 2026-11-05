@@ -11,15 +11,17 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [x] 02-nov · Respaldo cuando Alpaca falla o tarda más de 2 s: último dato con `desactualizado: true`; sin dato → 503.
 - [x] 02-nov · `Makefile` (`make calidad`, `make integracion`, `make local`), `.golangci.yml` y `.github/workflows/calidad.yml` en los PR hacia `main`.
 - [x] 02-nov · Colección Postman (`postman/`) con entornos local y VPS.
+- [x] 04-nov · Autenticación OAuth2 *client credentials* con Alpaca (credenciales de Broker API de ms05), probada contra el sandbox real.
+- [x] 04-nov · `GET /historico/{ticker}?rango=1D|1S|1M|3M|1A` con promedio, mínimo y máximo, y caché `hist:{ticker}:{rango}` (gráfico de UI-INV-03).
+- [x] 04-nov · Variables de Alpaca en Infisical `/ms03` (referencias a `/ms05`).
 
 ## Pendiente
 
-- [ ] **Llaves de Alpaca Market Data en Infisical `/ms03`** (`ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`) y correr el workflow de Ansible. Hoy `/ms03` solo tiene `SECRET_APP`, así que en la VPS las cotizaciones responden 503. Preguntar a Mateo. Si se reutilizan las llaves de Broker API de `/ms05`, agregar `ALPACA_AUTENTICACION_BASICA=true` (y `ALPACA_DATA_URL=https://data.sandbox.alpaca.markets` si son de sandbox).
-- [ ] Ajustar `inf05-Ansible/tests/integracion_infisical.yml` (hoy espera `prueba_claves.ms03 == ['SECRET_APP']`) cuando se agreguen las llaves.
-- [ ] Capitalización de mercado (CA2 de HU-20): decidir con el equipo si se pide a Alpha Vantage (`OVERVIEW` → `MarketCapitalization`, caché de 24 h por la cuota diaria) o se deja para otro sprint. Hoy va `null`.
+- [ ] Correr el workflow de Ansible para que `ms03.env` de la VPS reciba las variables de Alpaca, y subir el ajuste de `inf05-Ansible/tests/integracion_infisical.yml` (hecho en local, sin commit).
+- [ ] Capitalización de mercado (CA2 de HU-20): acordado el 04-nov dejarla en `null` este sprint. Opción futura: Alpha Vantage (`OVERVIEW` → `MarketCapitalization`) con caché de 24 h.
 - [ ] Acordar con el frontend (S3-12) el formato de montos: texto con 2 decimales fijos.
 - [ ] Postman contra la VPS (`postman/vps.postman_environment.json`, con IP y token) y comprobar en el log (`consultadosAlProveedor=[]`) que la segunda llamada no fue a Alpaca.
 - [ ] Caché negativa corta para tickers desconocidos (hoy cada petición con un ticker que no existe vuelve a preguntar a Alpaca).
 - [ ] `GET /admin/proveedor/estado`: salud de Alpaca y consumo de cuota.
 - [ ] Streaming por WebSocket y publicación en `ticks.{ticker}` (HU-23).
-- [ ] Histórico y estadísticas en db03 (S5-09).
+- [ ] Histórico persistente y estadísticas avanzadas en db03 (varianza, volatilidad, medias móviles; S5-09).

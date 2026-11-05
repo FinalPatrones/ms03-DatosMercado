@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db03 MongoDB (`mdb_mercado`) · db04 redis-cache |
 | Externos | ext02 Alpaca Market Data (principal) · ext03 Alpha Vantage y ext04 Polygon.io (alternos) |
 | Contratos | [contratos.md](contratos.md) |
-| Estado | Cotizaciones con caché en db04 (S3-11, HU-20). Streaming, histórico y estadísticas pendientes. |
+| Estado | Cotizaciones con caché en db04 (S3-11, HU-20) e histórico con promedio, mínimo y máximo para el gráfico del detalle. Streaming y estadísticas avanzadas (S5-09) pendientes. |
 
 ## Qué hace
 
@@ -80,7 +80,8 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 | Paquete | Qué hace |
 |---|---|
 | `internal/cotizaciones` | Dominio: modelo `Cotizacion`, puertos `ProveedorCotizaciones` y `Cache`, validación de tickers y el servicio con caché y respaldo. |
-| `internal/proveedores/alpaca` | Adaptador de ext02 (snapshots REST, una llamada por lote). Capa anticorrupción. |
+| `internal/historico` | Dominio del histórico: rangos (1D, 1S, 1M, 3M, 1A), filtro de sesión regular, estadísticas y servicio con caché `hist:{ticker}:{rango}`. |
+| `internal/proveedores/alpaca` | Adaptador de ext02: token OAuth2, snapshots y barras REST. Capa anticorrupción. |
 | `internal/proveedores/falso` | Proveedor en memoria para pruebas y desarrollo local. |
 | `internal/cache` | `cot:{ticker}` en Redis (db04) y una caché en memoria para local. |
 | `internal/api` | Rutas Gin y formato de respuesta (montos como texto con 2 decimales). |
@@ -93,13 +94,15 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 | `PUERTO` | `8080` | Puerto HTTP. |
 | `REDIS_CACHE_URL` | vacío → caché en memoria | db04. En la VPS llega en `ms03.datos.env` (inf05). |
 | `PROVEEDOR_COTIZACIONES` | `alpaca` | `alpaca` o `falso` (precios de ejemplo; solo local y pruebas). |
-| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | Llaves de Alpaca Market Data. Van en Infisical `/ms03`, **nunca en el código**. Sin ellas ms03 arranca, pero las cotizaciones responden 503. |
-| `ALPACA_DATA_URL` | `https://data.alpaca.markets` | URL de la API de datos. |
+| `ALPACA_CLIENT_ID`, `ALPACA_CLIENT_SECRET` | — | Credenciales OAuth2 *client credentials* (las de Broker API de ms05). En Infisical `/ms03` son referencias a `${prod.ms05.…}`; **nunca van en el código**. Sin credenciales ms03 arranca, pero las consultas responden 503. |
+| `ALPACA_AUTH_URL` | `https://authx.alpaca.markets` | Servidor de tokens; en el sandbox, `https://authx.sandbox.alpaca.markets`. Si no trae ruta se le agrega `/v1/oauth2/token`. |
+| `ALPACA_DATA_URL` | `https://data.alpaca.markets` | API de datos; en el sandbox, `https://data.sandbox.alpaca.markets`. |
+| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | Alternativa: llaves de Trading API (cabeceras `APCA-*`). Solo se usan si no hay OAuth2. |
 | `ALPACA_FEED` | `iex` | `iex` (plan gratuito) o `sip` (pago). |
-| `ALPACA_AUTENTICACION_BASICA` | `false` | `true` si se usan llaves de Broker API (HTTP Basic) en lugar de las de Trading API. |
 | `COTIZACIONES_FRESCURA` | `10s` | Edad máxima para servir desde la caché sin consultar al proveedor. |
 | `COTIZACIONES_TTL_RESPALDO` | `24h` | Vida de `cot:{ticker}`: respaldo cuando el proveedor falla. |
-| `PROVEEDOR_TIMEOUT` | `2s` | Espera máxima a Alpaca. |
+| `PROVEEDOR_TIMEOUT` | `2s` | Espera máxima a Alpaca en las cotizaciones. |
+| `HISTORICO_TIMEOUT` | `5s` | Espera máxima a Alpaca en el histórico. |
 
 ## Ejecución local
 
@@ -113,7 +116,13 @@ make calidad              # go build, go vet, staticcheck, golangci-lint, prueba
 make integracion          # colección Postman (postman/) contra ms03 con el proveedor falso
 ```
 
-Con llaves reales: `ALPACA_API_KEY_ID=… ALPACA_API_SECRET_KEY=… go run ./cmd/servidor`.
+Con Alpaca real (sandbox), sin escribir las llaves en ningún archivo:
+
+```bash
+ALPACA_AUTH_URL=https://authx.sandbox.alpaca.markets ALPACA_DATA_URL=https://data.sandbox.alpaca.markets \
+  ALPACA_CLIENT_ID=… ALPACA_CLIENT_SECRET=… PUERTO=8113 go run ./cmd/servidor
+curl "localhost:8113/historico/AAPL?rango=3M"
+```
 
 Si tu Go es más nuevo que el que soportan staticcheck y golangci-lint fijados en el `Makefile`, corre con `GOTOOLCHAIN=go1.25.14 make calidad` (lo mismo que usa el CI).
 
