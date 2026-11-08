@@ -21,6 +21,8 @@ type Proveedor struct {
 	llamado [][]string
 
 	llamadasBarras int
+
+	intervaloStream time.Duration
 }
 
 // Nuevo crea un proveedor con las cotizaciones dadas.

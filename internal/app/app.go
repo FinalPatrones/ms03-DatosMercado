@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +20,7 @@ import (
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/historico"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/alpaca"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/falso"
+	"github.com/FinalPatrones/ms03-DatosMercado/internal/ticks"
 )
 
 // Config de ms03. Los secretos llegan por variables de entorno desde Infisical
@@ -32,6 +34,9 @@ type Config struct {
 	RedisURL     string
 	Cotizaciones cotizaciones.Config
 	Historico    historico.Config
+	// Streaming de ticks hacia ticks.{ticker} (HU-23). Requiere REDIS_CACHE_URL.
+	StreamingHabilitado bool
+	Streaming           ticks.Config
 }
 
 // ConfigDesdeEntorno lee las variables de entorno con sus valores por defecto.
@@ -54,7 +59,10 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 			KeyID:        valor("ALPACA_API_KEY_ID", ""),
 			SecretKey:    valor("ALPACA_API_SECRET_KEY", ""),
 			Feed:         valor("ALPACA_FEED", "iex"),
+			URLStream:    valor("ALPACA_STREAM_URL", ""),
+			FeedStream:   valor("ALPACA_STREAM_FEED", ""),
 		},
+		Streaming:    ticks.ConfigPorDefecto(),
 		Cotizaciones: cotizaciones.ConfigPorDefecto(),
 		Historico:    historico.Config{TTLRespaldo: 24 * time.Hour, TimeoutProveedor: 5 * time.Second},
 	}
@@ -63,6 +71,32 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		return cfg, fmt.Errorf("ALPACA_AUTENTICACION_BASICA: %w", err)
 	}
 	cfg.Alpaca.AutenticacionBasica = basica
+	if cfg.Alpaca.URLStream == "" {
+		cfg.Alpaca.URLStream = alpaca.URLStreamPara(cfg.Alpaca.URLBase)
+	}
+	if cfg.Alpaca.FeedStream == "" {
+		cfg.Alpaca.FeedStream = cfg.Alpaca.Feed
+	}
+	if cfg.StreamingHabilitado, err = strconv.ParseBool(valor("STREAMING_HABILITADO", "true")); err != nil {
+		return cfg, fmt.Errorf("STREAMING_HABILITADO: %w", err)
+	}
+	if v := valor("STREAMING_MAX_TICKERS", ""); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return cfg, fmt.Errorf("STREAMING_MAX_TICKERS: %q no es un entero positivo", v)
+		}
+		cfg.Streaming.MaxTickers = n
+	}
+	for _, crudo := range strings.Split(valor("STREAMING_TICKERS_FIJOS", ""), ",") {
+		if strings.TrimSpace(crudo) == "" {
+			continue
+		}
+		t, err := ticks.NormalizarTicker(crudo)
+		if err != nil {
+			return cfg, fmt.Errorf("STREAMING_TICKERS_FIJOS: %w", err)
+		}
+		cfg.Streaming.Fijos = append(cfg.Streaming.Fijos, t)
+	}
 
 	duraciones := []struct {
 		clave   string
@@ -72,6 +106,8 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		{"COTIZACIONES_TTL_RESPALDO", &cfg.Cotizaciones.TTLRespaldo},
 		{"PROVEEDOR_TIMEOUT", &cfg.Cotizaciones.TimeoutProveedor},
 		{"HISTORICO_TIMEOUT", &cfg.Historico.TimeoutProveedor},
+		{"STREAMING_INTERVALO_PUBLICACION", &cfg.Streaming.IntervaloPublicacion},
+		{"STREAMING_INTERVALO_DEMANDA", &cfg.Streaming.IntervaloDemanda},
 	}
 	for _, d := range duraciones {
 		if v := valor(d.clave, ""); v != "" {
@@ -97,20 +133,25 @@ func esSandbox(url string) bool {
 	return strings.Contains(strings.ToLower(url), ".sandbox.")
 }
 
-// Construir arma el router. cerrar libera la conexión a Redis.
+// Construir arma el router y arranca el streaming de ticks en segundo plano.
+// cerrar detiene el streaming (cierra la sesión con el proveedor) y libera la
+// conexión a Redis.
 func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(), err error) {
 	var (
 		proveedor    cotizaciones.ProveedorCotizaciones
 		proveedorHis historico.ProveedorHistorico
+		proveedorTk  ticks.Proveedor
+		conLlaves    = true
 	)
 	switch cfg.Proveedor {
 	case "falso":
 		log.Warn("PROVEEDOR_COTIZACIONES=falso: se sirven precios de ejemplo, no reales")
 		f := falso.ConDatosDeEjemplo()
-		proveedor, proveedorHis = f, f
+		proveedor, proveedorHis, proveedorTk = f, f, f
 	default:
 		a := alpaca.Nuevo(cfg.Alpaca)
-		if a.Autenticacion() == "ninguna" {
+		conLlaves = a.Autenticacion() != "ninguna"
+		if !conLlaves {
 			// Se arranca igual para no romper el despliegue; las consultas responderán 503.
 			log.Error("faltan ALPACA_CLIENT_ID / ALPACA_CLIENT_SECRET (o las llaves ALPACA_API_*): " +
 				"las cotizaciones no estarán disponibles")
@@ -123,13 +164,14 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 				}
 			}()
 		}
-		proveedor, proveedorHis = a, a
+		proveedor, proveedorHis, proveedorTk = a, a, a
 	}
 
 	cerrar = func() {}
 	var (
 		c  cotizaciones.Cache
 		ch historico.Cache
+		cr redis.UniversalClient
 	)
 	if cfg.RedisURL == "" {
 		log.Warn("REDIS_CACHE_URL vacío: se usa una caché en memoria (solo para desarrollo local)")
@@ -139,9 +181,9 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		if err != nil {
 			return nil, nil, fmt.Errorf("REDIS_CACHE_URL inválida: %w", err)
 		}
-		cliente := redis.NewClient(opciones)
-		cerrar = func() { _ = cliente.Close() }
-		c, ch = cache.NuevoRedis(cliente), cache.NuevoHistoricoRedis(cliente)
+		cr = redis.NewClient(opciones)
+		cerrar = func() { _ = cr.Close() }
+		c, ch = cache.NuevoRedis(cr), cache.NuevoHistoricoRedis(cr)
 	}
 
 	servicio := cotizaciones.NuevoServicio(proveedor, c, cfg.Cotizaciones, cotizaciones.ConLogger(log))
@@ -149,8 +191,13 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
+	motor, cerrar := arrancarStreaming(cfg, log, proveedorTk, cr, conLlaves, cerrar)
 	r.GET("/salud", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"servicio": "ms03", "estado": "ok"})
+		respuesta := gin.H{"servicio": "ms03", "estado": "ok", "streaming": nil}
+		if motor != nil {
+			respuesta["streaming"] = motor.Estado()
+		}
+		c.JSON(http.StatusOK, respuesta)
 	})
 	api.Registrar(r, servicio)
 	api.RegistrarHistorico(r, servicioHis)
@@ -159,4 +206,37 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		return nil, nil, fmt.Errorf("documentación OpenAPI: %w", err)
 	}
 	return r, cerrar, nil
+}
+
+// arrancarStreaming corre el motor de ticks si hay Redis, credenciales y no está
+// deshabilitado. Devuelve el motor (nil si no corre) y el cerrar extendido.
+func arrancarStreaming(cfg Config, log *slog.Logger, p ticks.Proveedor, cr redis.UniversalClient, conLlaves bool,
+	cerrarRedis func()) (*ticks.Motor, func()) {
+	switch {
+	case !cfg.StreamingHabilitado:
+		log.Info("streaming de ticks deshabilitado (STREAMING_HABILITADO=false)")
+		return nil, cerrarRedis
+	case cr == nil:
+		log.Warn("streaming de ticks apagado: necesita REDIS_CACHE_URL (publica en ticks.{ticker} de db04)")
+		return nil, cerrarRedis
+	case !conLlaves:
+		log.Error("streaming de ticks apagado: faltan las credenciales de Alpaca")
+		return nil, cerrarRedis
+	}
+	motor := ticks.NuevoMotor(p, cache.NuevoPublicadorTicks(cr), cache.NuevaDemandaTicks(cr), cfg.Streaming,
+		log.With("componente", "streaming"))
+	ctx, parar := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		motor.Ejecutar(ctx)
+	}()
+	log.Info("streaming de ticks activo", "url", cfg.Alpaca.URLStream, "feed", cfg.Alpaca.FeedStream,
+		"fijos", cfg.Streaming.Fijos, "maximo", cfg.Streaming.MaxTickers)
+	return motor, func() {
+		parar()
+		wg.Wait()
+		cerrarRedis()
+	}
 }

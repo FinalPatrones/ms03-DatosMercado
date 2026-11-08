@@ -1,6 +1,6 @@
 # Contratos — ms03 Datos de Mercado
 
-> **Estado:** las cotizaciones (`/cotizaciones` y `/acciones/{ticker}/indicadores`) están definidas e implementadas (S3-11, HU-20). El resto sigue en borrador.
+> **Estado:** las cotizaciones (`/cotizaciones` y `/acciones/{ticker}/indicadores`) están definidas e implementadas (S3-11, HU-20), lo mismo que el histórico y el canal de tiempo real `ticks.{ticker}` (HU-23). El resto sigue en borrador.
 
 **Convenciones de rutas**
 
@@ -136,11 +136,48 @@ Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:
 
 **Caché:** `hist:{ticker}:{rango}` en db04, con TTL de 24 h como respaldo. Se considera fresco 1 min en `1D`, 5 min en `1S` y 1 h en los demás.
 
-## Canal de tiempo real (Redis Pub/Sub, db04)
+## Canal de tiempo real (Redis Pub/Sub, db04) · HU-23 · **Implementado**
 
 | Canal | Contenido | Suscriptores |
 |---|---|---|
-| `ticks.{ticker}` | Tick normalizado: ticker, último precio, bid, ask, spread, volumen, marca de tiempo | ms07, ms13 |
+| `ticks.{ticker}` | Tick normalizado (versión 1, abajo) | ms07, ms13 |
+
+### Cómo pedir ticks: suscribirse con `SUBSCRIBE`
+
+ms03 **no** publica todas las acciones: cada 2 s mira qué canales `ticks.*` tienen al menos un suscriptor (`PUBSUB CHANNELS ticks.*` en db04) y se suscribe en Alpaca solo a esos tickers, más los fijos de `STREAMING_TICKERS_FIJOS`. Por eso:
+
+- El consumidor se suscribe con **`SUBSCRIBE ticks.AAPL`** (un canal por ticker). Un `PSUBSCRIBE ticks.*` recibe los ticks, pero **no cuenta como demanda**: si nadie más pide AAPL, no llega nada.
+- Al desuscribirse el último interesado, ms03 se da de baja en Alpaca en menos de 2 s.
+- Tope: 30 tickers por sesión (`STREAMING_MAX_TICKERS`, límite del plan IEX gratuito). Los fijos van primero; si hay más pedidos que cupo, se descartan los últimos en orden alfabético y queda un aviso en el log.
+- Ticker del canal: letras A-Z y punto, de 1 a 10 caracteres (`BRK.B`, `FAKEPACA`); canales con otro formato se ignoran.
+
+### Mensaje (JSON, versión 1)
+
+```json
+{
+  "version": 1,
+  "ticker": "AAPL",
+  "precio": "189.42",
+  "tamano": "3",
+  "bid": "189.4",
+  "ask": "189.45",
+  "precioEn": "2026-11-09T15:00:00.2Z",
+  "en": "2026-11-09T15:00:00.2Z",
+  "fuente": "alpaca-iex"
+}
+```
+
+| Campo | Significado |
+|---|---|
+| `precio`, `tamano` | Último trade. Montos como texto decimal con toda la precisión (igual que `cot:{ticker}`). Siempre viene: no se publica un ticker sin ningún trade. |
+| `bid`, `ask` | Mejor oferta; `null` hasta la primera oferta o si un lado está vacío. |
+| `precioEn` | Hora del último trade (UTC). |
+| `en` | Hora del último evento (trade u oferta). |
+| `fuente` | `alpaca-iex`, `alpaca-sip`, `alpaca-test` (feed de prueba, símbolo `FAKEPACA`) o `falso` (local). |
+
+- **Frecuencia:** como máximo un mensaje por ticker cada 250 ms (`STREAMING_INTERVALO_PUBLICACION`): entre dos publicaciones gana el último estado.
+- **Sin garantías de entrega** (Pub/Sub): un mensaje perdido lo reemplaza el siguiente. Para el precio al conectarse, usar `GET /cotizaciones` o `cot:{ticker}`.
+- Con el mercado cerrado no hay trades en IEX: el canal queda en silencio.
 
 ## Eventos publicados (RabbitMQ, con outbox)
 
@@ -159,6 +196,6 @@ Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:
 
 | ID | API | Uso |
 |---|---|---|
-| ext02 | Alpaca Market Data | Snapshots (`GET /v2/stocks/snapshots`) para las cotizaciones y barras (`GET /v2/stocks/{t}/bars`) para el histórico, REST con feed IEX; streaming por WebSocket más adelante (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). |
+| ext02 | Alpaca Market Data | Snapshots (`GET /v2/stocks/snapshots`) para las cotizaciones y barras (`GET /v2/stocks/{t}/bars`) para el histórico, REST con feed IEX; y streaming por WebSocket (`wss://stream.data[.sandbox].alpaca.markets/v2/{feed}`) para `ticks.{ticker}` (principal). Autenticación: token OAuth2 *client credentials* con las credenciales de la Broker API (las de ms05), en el sandbox (`authx.sandbox` → `data.sandbox.alpaca.markets`). En el streaming el token va en la cabecera `Authorization: Bearer`. Alpaca admite **una sola conexión de streaming por cuenta**. |
 | ext03 | Alpha Vantage | Histórico e indicadores (alterno). |
 | ext04 | Polygon.io | REST y WebSocket (alterno). |

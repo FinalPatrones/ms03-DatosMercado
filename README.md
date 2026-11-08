@@ -10,7 +10,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Almacenamiento | db03 MongoDB (`mdb_mercado`) · db04 redis-cache |
 | Externos | ext02 Alpaca Market Data (principal) · ext03 Alpha Vantage y ext04 Polygon.io (alternos) |
 | Contratos | [contratos.md](contratos.md) |
-| Estado | Cotizaciones con caché en db04 (S3-11, HU-20) e histórico con promedio, mínimo y máximo para el gráfico del detalle. Streaming y estadísticas avanzadas (S5-09) pendientes. |
+| Estado | Cotizaciones con caché en db04 (S3-11, HU-20) e histórico con promedio, mínimo y máximo para el gráfico del detalle. Streaming de ticks a `ticks.{ticker}` según la demanda (HU-23). Estadísticas avanzadas (S5-09) pendientes. |
 
 ## Qué hace
 
@@ -35,7 +35,7 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 **Stack previsto**
 
 - Go con **Gin** para la API REST de consultas.
-- SDK oficial de Alpaca en Go para el streaming de datos de mercado.
+- WebSocket de Alpaca con `coder/websocket` (el SDK de Go no cubre OAuth2 de la Broker API en el streaming).
 - `go-redis` (caché y Pub/Sub), driver oficial de MongoDB y `amqp091-go` para RabbitMQ.
 - Una goroutine por conexión o por etapa de ingesta: concurrencia barata, poca memoria y binario pequeño en Docker.
 
@@ -81,9 +81,10 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 |---|---|
 | `internal/cotizaciones` | Dominio: modelo `Cotizacion`, puertos `ProveedorCotizaciones` y `Cache`, validación de tickers y el servicio con caché y respaldo. |
 | `internal/historico` | Dominio del histórico: rangos (1D, 1S, 1M, 3M, 1A), filtro de sesión regular, estadísticas y servicio con caché `hist:{ticker}:{rango}`. |
-| `internal/proveedores/alpaca` | Adaptador de ext02: token OAuth2 en caché, snapshots y barras REST (una llamada por lote). Capa anticorrupción. |
-| `internal/proveedores/falso` | Proveedor en memoria para pruebas y desarrollo local. |
-| `internal/cache` | `cot:{ticker}` en Redis (db04) y una caché en memoria para local. |
+| `internal/proveedores/alpaca` | Adaptador de ext02: token OAuth2 en caché, snapshots y barras REST (una llamada por lote) y `stream.go` (WebSocket). Capa anticorrupción. |
+| `internal/proveedores/falso` | Proveedor en memoria para pruebas y desarrollo local; su streaming mueve los precios en centavos cada segundo. |
+| `internal/ticks` | Dominio del tiempo real: modelo `Tick`, agregador (último estado por ticker), puertos `Proveedor`/`Sesion`, `Publicador` y `Demanda`, y el motor que reconecta, sigue la demanda y publica. |
+| `internal/cache` | `cot:{ticker}` en Redis (db04), una caché en memoria para local, y `ticks.go`: publicación en `ticks.{ticker}` y demanda por `PUBSUB CHANNELS`. |
 | `internal/api` | Rutas Gin y formato de respuesta (montos como texto con 2 decimales). `docs.go`: especificación OpenAPI 3 generada desde los DTO y Swagger UI. |
 | `internal/app` | Configuración por variables de entorno y armado del servicio. |
 
@@ -104,6 +105,13 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 | `COTIZACIONES_TTL_RESPALDO` | `24h` | Vida de `cot:{ticker}`: respaldo cuando el proveedor falla. |
 | `PROVEEDOR_TIMEOUT` | `2s` | Espera máxima a Alpaca en las cotizaciones. |
 | `HISTORICO_TIMEOUT` | `5s` | Espera máxima a Alpaca en el histórico. |
+| `STREAMING_HABILITADO` | `true` | Streaming de ticks. Además necesita `REDIS_CACHE_URL` y credenciales (o el proveedor `falso`); si falta algo, queda apagado y `/salud` muestra `"streaming": null`. |
+| `ALPACA_STREAM_URL` | del entorno de `ALPACA_DATA_URL` | `wss://stream.data.sandbox.alpaca.markets` en el sandbox. |
+| `ALPACA_STREAM_FEED` | `ALPACA_FEED` | `test` da datos de prueba a toda hora (símbolo `FAKEPACA`), útil con el mercado cerrado. |
+| `STREAMING_TICKERS_FIJOS` | vacío | Tickers que se escuchan siempre, separados por comas. |
+| `STREAMING_MAX_TICKERS` | `30` | Tope de símbolos por sesión (IEX gratuito: 30). |
+| `STREAMING_INTERVALO_PUBLICACION` | `250ms` | Cada cuánto se publican los ticks acumulados. |
+| `STREAMING_INTERVALO_DEMANDA` | `2s` | Cada cuánto se revisan los canales con suscriptores. |
 
 ## Ejecución local
 
@@ -125,6 +133,8 @@ curl "localhost:8113/historico/AAPL?rango=3M"
 ```
 
 O pasándolas como variables de entorno en la misma línea (`ALPACA_AUTH_URL=… ALPACA_DATA_URL=… ALPACA_CLIENT_ID=… ALPACA_CLIENT_SECRET=… go run ./cmd/servidor`); nunca en un archivo versionado.
+
+Ticks en local (con un Redis): `docker run -d -p 6379:6379 redis:7-alpine`, luego `PROVEEDOR_COTIZACIONES=falso REDIS_CACHE_URL=redis://localhost:6379/0 go run ./cmd/servidor` y en otra terminal `redis-cli SUBSCRIBE ticks.AAPL`. Con Alpaca y el mercado cerrado: `ALPACA_STREAM_FEED=test` y `SUBSCRIBE ticks.FAKEPACA`.
 
 Documentación de la API: `http://localhost:8113/docs/` (Swagger UI) y `/docs/openapi.json`. Detrás de inf01 se publica como `/ms03/docs/`, solo por la IP.
 
