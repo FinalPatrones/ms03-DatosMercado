@@ -33,6 +33,9 @@
               "pm.test('200 ok', () => {",
               "  pm.response.to.have.status(200);",
               "  pm.expect(pm.response.json().estado).to.eql('ok');",
+              "});",
+              "pm.test('informa el estado del streaming (null si está apagado)', () => {",
+              "  pm.expect(pm.response.json()).to.have.property('streaming');",
               "});"
             ]
           }

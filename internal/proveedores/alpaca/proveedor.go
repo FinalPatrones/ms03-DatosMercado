@@ -47,6 +47,11 @@ type Config struct {
 	SecretKey    string
 	// Feed: "iex" en el plan gratuito (una sola bolsa), "sip" con suscripción.
 	Feed string
+	// URLStream es el streaming (wss://…); vacío → el del mismo entorno que URLBase.
+	URLStream string
+	// FeedStream es el feed del streaming; vacío → Feed. "test" da datos de
+	// prueba (símbolo FAKEPACA) a toda hora, útil con el mercado cerrado.
+	FeedStream string
 	// AutenticacionBasica usa HTTP Basic en lugar de las cabeceras APCA-*
 	// (necesario si se usan llaves de Broker API).
 	AutenticacionBasica bool
@@ -68,6 +73,13 @@ func Nuevo(cfg Config) *Proveedor {
 	cfg.URLBase = strings.TrimRight(cfg.URLBase, "/")
 	if cfg.Feed == "" {
 		cfg.Feed = "iex"
+	}
+	if cfg.URLStream == "" {
+		cfg.URLStream = URLStreamPara(cfg.URLBase)
+	}
+	cfg.URLStream = strings.TrimRight(cfg.URLStream, "/")
+	if cfg.FeedStream == "" {
+		cfg.FeedStream = cfg.Feed
 	}
 	if cfg.Cliente == nil {
 		cfg.Cliente = &http.Client{Timeout: 5 * time.Second}

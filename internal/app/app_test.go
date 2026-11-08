@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 )
 
 func entorno(vars map[string]string) func(string) string {
@@ -127,5 +129,94 @@ func TestConstruirConURLDeRedisInvalida(t *testing.T) {
 	cfg, _ := ConfigDesdeEntorno(entorno(map[string]string{"REDIS_CACHE_URL": "http://no-es-redis"}))
 	if _, _, err := Construir(cfg, silencioso); err == nil {
 		t.Fatal("se esperaba error")
+	}
+}
+
+func TestConfigStreaming(t *testing.T) {
+	cfg, err := ConfigDesdeEntorno(entorno(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.StreamingHabilitado || cfg.Streaming.MaxTickers != 30 || cfg.Alpaca.URLStream != "wss://stream.data.alpaca.markets" ||
+		cfg.Alpaca.FeedStream != "iex" || len(cfg.Streaming.Fijos) != 0 {
+		t.Fatalf("por defecto: %+v %+v", cfg.Streaming, cfg.Alpaca)
+	}
+	cfg, err = ConfigDesdeEntorno(entorno(map[string]string{
+		"STREAMING_HABILITADO": "false", "STREAMING_MAX_TICKERS": "5", "STREAMING_TICKERS_FIJOS": "spy, fakepaca,",
+		"ALPACA_DATA_URL": "https://data.sandbox.alpaca.markets", "ALPACA_STREAM_FEED": "test",
+		"STREAMING_INTERVALO_PUBLICACION": "100ms", "STREAMING_INTERVALO_DEMANDA": "1s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.StreamingHabilitado || cfg.Streaming.MaxTickers != 5 || len(cfg.Streaming.Fijos) != 2 ||
+		cfg.Streaming.Fijos[1] != "FAKEPACA" || cfg.Alpaca.URLStream != "wss://stream.data.sandbox.alpaca.markets" ||
+		cfg.Alpaca.FeedStream != "test" || cfg.Streaming.IntervaloPublicacion != 100*time.Millisecond ||
+		cfg.Streaming.IntervaloDemanda != time.Second {
+		t.Fatalf("variables: %+v %+v", cfg.Streaming, cfg.Alpaca)
+	}
+	for _, vars := range []map[string]string{
+		{"STREAMING_HABILITADO": "quizas"}, {"STREAMING_MAX_TICKERS": "0"}, {"STREAMING_TICKERS_FIJOS": "AAPL,1X"},
+		{"STREAMING_INTERVALO_DEMANDA": "ya"},
+	} {
+		if _, err := ConfigDesdeEntorno(entorno(vars)); err == nil {
+			t.Errorf("se esperaba error con %v", vars)
+		}
+	}
+}
+
+func TestConstruirPublicaTicksDelStreamingFalso(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	cfg, _ := ConfigDesdeEntorno(entorno(map[string]string{
+		"PROVEEDOR_COTIZACIONES": "falso", "REDIS_CACHE_URL": "redis://" + mr.Addr() + "/0",
+		"STREAMING_INTERVALO_DEMANDA": "10ms", "STREAMING_INTERVALO_PUBLICACION": "10ms",
+	}))
+	h, cerrar, err := Construir(cfg, silencioso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cerrar()
+
+	// Así se suscribe ms13: SUBSCRIBE ticks.{ticker}. ms03 lo detecta y publica.
+	cliente := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer func() { _ = cliente.Close() }()
+	sub := cliente.Subscribe(context.Background(), "ticks.AAPL")
+	defer func() { _ = sub.Close() }()
+	select {
+	case msg := <-sub.Channel():
+		if !strings.Contains(msg.Payload, `"ticker":"AAPL"`) || !strings.Contains(msg.Payload, `"fuente":"falso"`) {
+			t.Fatalf("tick: %s", msg.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no llegó ningún tick")
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/salud", nil))
+	if !strings.Contains(w.Body.String(), `"conectado":true`) || !strings.Contains(w.Body.String(), `"AAPL"`) {
+		t.Fatalf("salud: %s", w.Body.String())
+	}
+}
+
+func TestConstruirSinStreaming(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mr := miniredis.RunT(t)
+	for _, vars := range []map[string]string{
+		{"PROVEEDOR_COTIZACIONES": "falso"}, // sin Redis
+		{"PROVEEDOR_COTIZACIONES": "falso", "REDIS_CACHE_URL": "redis://" + mr.Addr(), "STREAMING_HABILITADO": "false"},
+		{"REDIS_CACHE_URL": "redis://" + mr.Addr()}, // Alpaca sin llaves
+	} {
+		cfg, _ := ConfigDesdeEntorno(entorno(vars))
+		h, cerrar, err := Construir(cfg, silencioso)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/salud", nil))
+		cerrar()
+		if !strings.Contains(w.Body.String(), `"streaming":null`) {
+			t.Fatalf("%v → %s", vars, w.Body.String())
+		}
 	}
 }
