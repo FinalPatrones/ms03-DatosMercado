@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/api"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/cache"
@@ -20,6 +23,7 @@ import (
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/historico"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/alpaca"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/proveedores/falso"
+	"github.com/FinalPatrones/ms03-DatosMercado/internal/series"
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/ticks"
 )
 
@@ -37,6 +41,9 @@ type Config struct {
 	// Streaming de ticks hacia ticks.{ticker} (HU-23). Requiere REDIS_CACHE_URL.
 	StreamingHabilitado bool
 	Streaming           ticks.Config
+	// MongoURL de db03 (mdb_mercado), en ms03.datos.env; vacío → series en memoria.
+	MongoURL string
+	Series   series.Config
 }
 
 // ConfigDesdeEntorno lee las variables de entorno con sus valores por defecto.
@@ -65,6 +72,8 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		Streaming:    ticks.ConfigPorDefecto(),
 		Cotizaciones: cotizaciones.ConfigPorDefecto(),
 		Historico:    historico.Config{TTLRespaldo: 24 * time.Hour, TimeoutProveedor: 5 * time.Second},
+		MongoURL:     valor("MONGO_URL", ""),
+		Series:       series.ConfigPorDefecto(),
 	}
 	basica, err := strconv.ParseBool(valor("ALPACA_AUTENTICACION_BASICA", "false"))
 	if err != nil {
@@ -108,6 +117,7 @@ func ConfigDesdeEntorno(getenv func(string) string) (Config, error) {
 		{"HISTORICO_TIMEOUT", &cfg.Historico.TimeoutProveedor},
 		{"STREAMING_INTERVALO_PUBLICACION", &cfg.Streaming.IntervaloPublicacion},
 		{"STREAMING_INTERVALO_DEMANDA", &cfg.Streaming.IntervaloDemanda},
+		{"SERIES_FRESCURA", &cfg.Series.Frescura},
 	}
 	for _, d := range duraciones {
 		if v := valor(d.clave, ""); v != "" {
@@ -189,6 +199,15 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 	servicio := cotizaciones.NuevoServicio(proveedor, c, cfg.Cotizaciones, cotizaciones.ConLogger(log))
 	servicioHis := historico.NuevoServicio(proveedorHis, ch, cfg.Historico, historico.ConLogger(log))
 
+	almacen, cerrarMongo, err := almacenSeries(cfg.MongoURL, log)
+	if err != nil {
+		cerrar()
+		return nil, nil, err
+	}
+	cerrarRedis := cerrar
+	cerrar = func() { cerrarRedis(); cerrarMongo() }
+	servicioSeries := series.NuevoServicio(proveedorHis, almacen, cfg.Series, series.ConLogger(log))
+
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 	motor, cerrar := arrancarStreaming(cfg, log, proveedorTk, cr, conLlaves, cerrar)
@@ -199,7 +218,7 @@ func Construir(cfg Config, log *slog.Logger) (handler http.Handler, cerrar func(
 		}
 		c.JSON(http.StatusOK, respuesta)
 	})
-	api.Registrar(r, servicio)
+	api.Registrar(r, servicio, api.ConEstadisticas(servicioSeries, log))
 	api.RegistrarHistorico(r, servicioHis)
 	if err := api.RegistrarDocs(r); err != nil {
 		cerrar()
@@ -239,4 +258,37 @@ func arrancarStreaming(cfg Config, log *slog.Logger, p ticks.Proveedor, cr redis
 		wg.Wait()
 		cerrarRedis()
 	}
+}
+
+// almacenSeries conecta con db03 o, sin MONGO_URL, usa la memoria. El driver
+// conecta en la primera operación: si db03 no está, ms03 arranca igual y las
+// estadísticas responden null.
+func almacenSeries(mongoURL string, log *slog.Logger) (series.Almacen, func(), error) {
+	if mongoURL == "" {
+		log.Warn("MONGO_URL vacío: las series diarias se guardan en memoria (solo para desarrollo local)")
+		return series.NuevoAlmacenMemoria(), func() {}, nil
+	}
+	u, err := url.Parse(mongoURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("MONGO_URL inválida: %w", err)
+	}
+	base := strings.TrimPrefix(u.Path, "/")
+	if base == "" {
+		base = "mdb_mercado"
+	}
+	cliente, err := mongo.Connect(options.Client().ApplyURI(mongoURL).
+		SetServerSelectionTimeout(5 * time.Second).SetAppName("ms03"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("MONGO_URL inválida: %w", err)
+	}
+	almacen := series.NuevoAlmacenMongo(cliente.Database(base))
+	go func() {
+		ctx, cancelar := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancelar()
+		if err := almacen.CrearIndices(ctx); err != nil {
+			log.Warn("no se pudo crear el índice de barras_diarias en db03", "error", err)
+		}
+	}()
+	log.Info("series diarias en db03", "base", base)
+	return almacen, func() { _ = cliente.Disconnect(context.Background()) }, nil
 }

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,57 @@ func TestConstruirAlpacaSinLlavesRespondeNoDisponible(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/cotizaciones/AAPL", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("código %d", w.Code)
+	}
+}
+
+func TestConstruirConMongoYEstadisticas(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	url := os.Getenv("MONGO_URL_PRUEBAS")
+	if url == "" {
+		t.Skip("sin MONGO_URL_PRUEBAS")
+	}
+	cfg, err := ConfigDesdeEntorno(entorno(map[string]string{
+		"PROVEEDOR_COTIZACIONES": "falso", "MONGO_URL": strings.TrimSuffix(url, "/") + "/ms03_pruebas_app",
+		"SERIES_FRESCURA": "1m",
+	}))
+	if err != nil || cfg.Series.Frescura != time.Minute {
+		t.Fatalf("config: %v %+v", err, cfg.Series)
+	}
+	h, cerrar, err := Construir(cfg, silencioso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cerrar()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/acciones/AAPL/indicadores?ventana=1A", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"volatilidadAnualPct"`) {
+		t.Fatalf("→ %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestConstruirSinMongoUsaMemoria(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg, _ := ConfigDesdeEntorno(entorno(map[string]string{"PROVEEDOR_COTIZACIONES": "falso"}))
+	h, cerrar, err := Construir(cfg, silencioso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cerrar()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/acciones/AAPL/indicadores?ventana=3M", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"sesiones":63`) {
+		t.Fatalf("→ %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestConstruirConMongoInvalida(t *testing.T) {
+	cfg, _ := ConfigDesdeEntorno(entorno(map[string]string{"PROVEEDOR_COTIZACIONES": "falso", "MONGO_URL": "http://no-es-mongo"}))
+	if _, _, err := Construir(cfg, silencioso); err == nil {
+		t.Fatal("se esperaba error")
+	}
+	cfg, _ = ConfigDesdeEntorno(entorno(map[string]string{"PROVEEDOR_COTIZACIONES": "falso", "MONGO_URL": "mongodb://%zz"}))
+	if _, _, err := Construir(cfg, silencioso); err == nil {
+		t.Fatal("se esperaba error de URL")
 	}
 }
 

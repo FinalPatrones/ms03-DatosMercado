@@ -14,7 +14,7 @@
 | GET | `/cotizaciones/{ticker}` | JWT | Última cotización desde la caché. **Implementado.** |
 | GET | `/cotizaciones?tickers=A,B,C` | JWT | Cotizaciones de varias acciones (la usa el dashboard). **Implementado.** |
 | GET | `/historico/{ticker}?rango=1D\|1S\|1M\|3M\|1A` | JWT | Serie histórica OHLCV con promedio, mínimo y máximo para el gráfico del detalle. **Implementado.** |
-| GET | `/acciones/{ticker}/indicadores` | JWT | Volumen, variación y capitalización. **Implementado.** |
+| GET | `/acciones/{ticker}/indicadores?ventana=1M\|3M\|6M\|1A` | JWT | Volumen, variación y capitalización, y estadísticas de la serie diaria (S5-09). **Implementado.** |
 | GET | `/admin/proveedor/estado` | JWT · administrador | Salud de la conexión y consumo de cuota del proveedor. |
 | GET | `/docs/openapi.json` | Sin JWT | Especificación OpenAPI 3, generada desde el código. **Implementado.** |
 | GET | `/docs/` | Sin JWT | Swagger UI. Detrás de inf01: `/ms03/docs/` solo por la IP, con `X-Forwarded-Prefix: /ms03`. **Implementado.** |
@@ -72,14 +72,40 @@
 
 200 con una Cotización · 400 `ticker_invalido` · 404 `ticker_no_encontrado` · 503 `proveedor_no_disponible`.
 
-### `GET /acciones/{ticker}/indicadores`
+### `GET /acciones/{ticker}/indicadores?ventana=3M`
 
-Mismas reglas y códigos que `/cotizaciones/{ticker}`.
+Mismas reglas y códigos que `/cotizaciones/{ticker}`, más `400 ventana_invalida`. `ventana` es opcional (`3M` por defecto): `1M` = 21 sesiones, `3M` = 63, `6M` = 126, `1A` = 252.
 
 ```json
 { "ticker": "MSFT", "volumen": 912034, "variacion": "-2.65", "variacionPct": "-0.61",
-  "capitalizacion": null, "obtenidoEn": "2026-11-02T15:00:00Z", "desactualizado": false }
+  "capitalizacion": null, "obtenidoEn": "2026-11-02T15:00:00Z", "desactualizado": false,
+  "estadisticas": {
+    "ventana": "3M", "sesiones": 63, "desde": "2026-08-07T04:00:00Z", "hasta": "2026-11-06T05:00:00Z",
+    "media": "245.14", "varianza": "121.7153", "desviacion": "11.03",
+    "volatilidadDiariaPct": "0.9152", "volatilidadAnualPct": "14.5290",
+    "mediasMoviles": { "sma20": "256.76", "sma50": "248.17", "sma200": "231.02" },
+    "entropia": "2.3937", "entropiaNormalizada": "0.8526", "intervalos": 7,
+    "comportamiento": { "rendimientoMedioPct": "0.2513", "cambioAbsolutoMedioPct": "0.8799",
+                        "rangoMedioPct": "2.1000", "volumenMedio": "2091500" },
+    "desactualizado": false
+  } }
 ```
+
+**Estadísticas (S5-09 · HU-21 · RF-42 · CU-27).** Salen de la serie diaria guardada en db03 (`mdb_mercado.barras_diarias`). Fórmulas (iguales a pandas y numpy, verificadas en las pruebas):
+
+| Campo | Fórmula |
+|---|---|
+| `media`, `varianza`, `desviacion` | Media de los cierres de la ventana; varianza **muestral** Σ(cᵢ − media)² / (n − 1) y su raíz (como `Series.var()` y `std()`). |
+| `volatilidadDiariaPct` | Desviación muestral de los rendimientos logarítmicos ln(cᵢ / cᵢ₋₁), en %. |
+| `volatilidadAnualPct` | La diaria × √252. |
+| `mediasMoviles.smaK` | Media de los últimos K cierres guardados (aunque la ventana sea menor); `null` si hay menos de K. |
+| `entropia` | Entropía de Shannon en bits de los rendimientos logarítmicos, agrupados en k = ⌈log₂ m⌉ + 1 intervalos de igual ancho (regla de Sturges, `numpy.histogram`). `intervalos` = k. |
+| `entropiaNormalizada` | `entropia` / log₂ k, entre 0 (siempre el mismo movimiento) y 1 (lo más impredecible). |
+| `comportamiento` | Comportamiento medio con el que ms07 compara: rendimiento simple medio, cambio absoluto medio, rango medio del día (máximo − mínimo) / cierre, todo en %, y volumen medio. |
+
+Precios con 2 decimales; varianza, porcentajes y entropía con 4. `estadisticas` es `null` si no hay barras del ticker o si el proveedor no responde y db03 no tiene nada. Si el proveedor falla pero hay barras guardadas, salen con `desactualizado: true`.
+
+**Descarga incremental.** La primera consulta de un ticker baja año y medio de barras diarias (para la SMA de 200). Las siguientes piden solo desde la última barra guardada, que se vuelve a pedir porque con el mercado abierto cambia. Se va al proveedor a lo sumo una vez por hora y ticker (`SERIES_FRESCURA`); el resto de las consultas solo leen db03.
 
 ### Errores
 
@@ -116,7 +142,8 @@ Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:
     "promedio": "329.21",
     "minimo": "300.59", "minimoEn": "2026-08-12T04:00:00Z",
     "maximo": "354.47", "maximoEn": "2026-11-04T05:00:00Z",
-    "variacion": "37.11", "variacionPct": "11.88"
+    "variacion": "37.11", "variacionPct": "11.88",
+    "desviacion": "14.02", "volatilidadPct": "1.84", "entropia": "0.81"
   },
   "fuente": "alpaca-iex", "obtenidoEn": "2026-11-05T04:04:19Z", "desactualizado": false
 }
@@ -125,6 +152,7 @@ Las barras intradía (`1D`, `1S`) solo incluyen la sesión regular de 9:30 a 16:
 - `promedio`: media de los precios de **cierre** del rango.
 - `minimo` / `maximo`: el precio más bajo y el más alto **negociados** en el rango (mínimos y máximos de las barras), con la hora de esa barra.
 - `variacion` / `variacionPct`: del primer cierre al último.
+- `desviacion`: desviación muestral de los cierres; `volatilidadPct`: desviación de los rendimientos logarítmicos entre barras (sin anualizar, porque el intervalo cambia con el rango); `entropia`: entropía normalizada de esos rendimientos (0–1). Las tres pueden ser `null` con menos de dos o tres barras.
 - Montos como texto con 2 decimales; horas en RFC 3339 UTC.
 
 | Código | Cuándo |
@@ -190,7 +218,7 @@ ms03 **no** publica todas las acciones: cada 2 s mira qué canales `ticks.*` tie
 | Recurso | Almacén | Lectores |
 |---|---|---|
 | `cot:{ticker}` | db04 | ms06 (valorización del portafolio) |
-| `mdb_mercado` | db03 | ms07 (solo lectura), ms10 (lectura) |
+| `mdb_mercado.barras_diarias` | db03 | ms07 (solo lectura), ms10 (lectura). Un documento por ticker y día: `{ ticker, t (00:00 UTC del día), apertura, maximo, minimo, cierre (Decimal128), volumen }`, índice único `ticker_t`. |
 
 ## Integraciones externas
 

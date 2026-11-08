@@ -12,6 +12,13 @@ jobs:
   calidad:
     name: Linters y pruebas
     runs-on: ubuntu-latest
+    # MongoDB real para las pruebas del almacén de series (internal/series, internal/app).
+    services:
+      mongo:
+        image: mongo:7.0
+        ports: ["27017:27017"]
+    env:
+      MONGO_URL_PRUEBAS: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@v5
 
