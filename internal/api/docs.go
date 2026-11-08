@@ -30,6 +30,11 @@ type peticionTicker struct {
 	Ticker string `path:"ticker" example:"AAPL" pattern:"^[A-Za-z]{1,5}$" description:"Ticker (solo letras, de 1 a 5)."`
 }
 
+type peticionIndicadores struct {
+	Ticker  string `path:"ticker" example:"AAPL" pattern:"^[A-Za-z]{1,5}$" description:"Ticker (solo letras, de 1 a 5)."`
+	Ventana string `query:"ventana" enum:"1M,3M,6M,1A" default:"3M" description:"Sesiones de las estadísticas: 1M = 21, 3M = 63, 6M = 126, 1A = 252."`
+}
+
 type peticionHistorico struct {
 	Ticker string `path:"ticker" example:"AAPL" pattern:"^[A-Za-z]{1,5}$" description:"Ticker (solo letras, de 1 a 5)."`
 	Rango  string `query:"rango" enum:"1D,1S,1M,3M,1A" default:"1M" description:"1D: última sesión en barras de 5 min · 1S: 7 días en barras de 1 h · 1M, 3M y 1A: barras diarias."`
@@ -83,12 +88,16 @@ var operaciones = []operacionDoc{
 	},
 	{
 		metodo: http.MethodGet, ruta: "/acciones/{ticker}/indicadores",
-		resumen:     "Indicadores de una acción",
-		descripcion: "Volumen, variación y capitalización (hoy `null`). Mismas reglas de caché que la cotización.",
-		peticion:    new(peticionTicker),
+		resumen: "Indicadores y estadísticas de una acción",
+		descripcion: "Volumen, variación y capitalización (hoy `null`), con las reglas de caché de la cotización, y `estadisticas` de la " +
+			"serie diaria guardada en db03 (`mdb_mercado.barras_diarias`) para la ventana: media, varianza, desviación, volatilidad " +
+			"diaria y anual, medias móviles de 20, 50 y 200, entropía y comportamiento medio. La serie se actualiza de forma " +
+			"incremental a lo sumo cada hora. Fórmulas en el paquete `internal/estadisticas`.",
+		peticion: new(peticionIndicadores),
 		respuestas: []respuestaDoc{
 			{http.StatusOK, new(IndicadoresJSON), "Indicadores."},
-			errorTicker, errorNoEncontrado, errorProveedor,
+			{http.StatusBadRequest, new(ErrorJSON), "Ticker (`ticker_invalido`) o ventana (`ventana_invalida`) inválidos."},
+			errorNoEncontrado, errorProveedor,
 		},
 	},
 	{

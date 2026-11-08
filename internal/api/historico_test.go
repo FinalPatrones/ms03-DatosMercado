@@ -46,6 +46,9 @@ func TestHistoricoPorRango(t *testing.T) {
 		if e.Promedio == "" || e.Minimo > e.Maximo || e.MinimoEn.IsZero() || e.MaximoEn.IsZero() {
 			t.Fatalf("%s: estadísticas %+v", rango, e)
 		}
+		if len(h.Barras) > 2 && (e.Desviacion == nil || e.Volatilidad == nil || e.Entropia == nil) {
+			t.Fatalf("%s: faltan desviación, volatilidad o entropía: %+v", rango, e)
+		}
 	}
 	var h api.HistoricoJSON
 	if code := get(t, r, "/historico/AAPL", &h); code != 200 || h.Rango != "1M" {

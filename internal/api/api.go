@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -25,14 +26,21 @@ type Consultor interface {
 }
 
 // Registrar agrega las rutas de cotizaciones al router.
-func Registrar(r gin.IRouter, s Consultor) {
+func Registrar(r gin.IRouter, s Consultor, opciones ...Opcion) {
 	h := &manejador{s: s}
+	for _, o := range opciones {
+		o(h)
+	}
 	r.GET("/cotizaciones", h.varias)
 	r.GET("/cotizaciones/:ticker", h.una)
 	r.GET("/acciones/:ticker/indicadores", h.indicadores)
 }
 
-type manejador struct{ s Consultor }
+type manejador struct {
+	s   Consultor
+	e   ConsultorEstadisticas
+	log *slog.Logger
+}
 
 // CotizacionJSON es el esquema público de una cotización (ver contratos.md).
 // Las etiquetas example y description alimentan la especificación OpenAPI (docs.go);
@@ -63,6 +71,8 @@ type IndicadoresJSON struct {
 	Capitalizacion *string   `json:"capitalizacion"`
 	ObtenidoEn     time.Time `json:"obtenidoEn" example:"2026-11-02T15:00:00Z"`
 	Desactualizado bool      `json:"desactualizado" example:"false"`
+	// Estadisticas de la serie diaria en la ventana pedida (S5-09); null si no hay barras.
+	Estadisticas *EstadisticasSerieJSON `json:"estadisticas" description:"Estadísticas de la serie diaria guardada en db03 para la ventana pedida; null si no hay barras o el proveedor no responde y no hay nada guardado."`
 }
 
 // LoteJSON es la respuesta de GET /cotizaciones?tickers=.
@@ -126,10 +136,15 @@ func (h *manejador) indicadores(c *gin.Context) {
 	if !ok {
 		return
 	}
+	est, ok := h.estadisticasDe(c, q.Ticker)
+	if !ok {
+		return
+	}
 	j := aJSON(q)
 	c.JSON(http.StatusOK, IndicadoresJSON{
 		Ticker: j.Ticker, Volumen: j.Volumen, Variacion: j.Variacion, VariacionPct: j.VariacionPct,
 		Capitalizacion: j.Capitalizacion, ObtenidoEn: j.ObtenidoEn, Desactualizado: j.Desactualizado,
+		Estadisticas: est,
 	})
 }
 

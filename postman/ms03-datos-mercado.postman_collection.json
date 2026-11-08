@@ -157,6 +157,57 @@
       ]
     },
     {
+      "name": "Indicadores con estadísticas de 1 año",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/acciones/AAPL/indicadores?ventana=1A",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const e = pm.response.json().estadisticas;",
+              "pm.test('200 con las estadísticas de la serie diaria (S5-09)', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(e.ventana).to.eql('1A');",
+              "  pm.expect(e.sesiones).to.be.within(200, 252);",
+              "  ['media', 'varianza', 'desviacion', 'volatilidadDiariaPct', 'volatilidadAnualPct', 'entropia', 'entropiaNormalizada'].forEach((k) => pm.expect(e[k], k).to.be.a('string'));",
+              "  pm.expect(Number(e.entropiaNormalizada)).to.be.within(0, 1);",
+              "  pm.expect(e.mediasMoviles).to.have.all.keys('sma20', 'sma50', 'sma200');",
+              "  pm.expect(e.comportamiento).to.have.all.keys('rendimientoMedioPct', 'cambioAbsolutoMedioPct', 'rangoMedioPct', 'volumenMedio');",
+              "});",
+              "pm.test('la volatilidad anual es la diaria × √252', () => {",
+              "  pm.expect(Number(e.volatilidadAnualPct)).to.be.closeTo(Number(e.volatilidadDiariaPct) * Math.sqrt(252), 0.01);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ventana inválida → 400",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/acciones/AAPL/indicadores?ventana=5A",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 ventana_invalida', () => {",
+              "  pm.response.to.have.status(400);",
+              "  pm.expect(pm.response.json().error).to.eql('ventana_invalida');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Ticker desconocido no tumba el lote",
       "request": {
         "method": "GET",
@@ -301,6 +352,10 @@
               "  pm.expect(parseFloat(e.minimo)).to.eql(minimo);",
               "  pm.expect(parseFloat(e.maximo)).to.eql(maximo);",
               "  pm.expect(parseFloat(e.promedio)).to.be.within(minimo, maximo);",
+              "});",
+              "pm.test('desviación, volatilidad y entropía del rango', () => {",
+              "  const e = pm.response.json().estadisticas;",
+              "  ['desviacion', 'volatilidadPct', 'entropia'].forEach((k) => pm.expect(e[k], k).to.be.a('string'));",
               "});"
             ]
           }

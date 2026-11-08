@@ -21,6 +21,7 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [x] 08-nov · **Streaming de ticks a `ticks.{ticker}` (HU-23)**, rama `feat/ms03/streaming/ticks-redis`: WebSocket de Alpaca con el token OAuth2 en `Authorization: Bearer`, suscripción según la demanda (`PUBSUB CHANNELS ticks.*`, tope de 30), agregación cada 250 ms, reconexión con espera exponencial, proveedor falso para local y apagado ordenado con SIGTERM. Probado contra el sandbox (feed `test`, `FAKEPACA`) con Redis real. Apunte `2026-11-08-streaming-ticks.md`.
 - [x] 08-nov · WebSocket del sandbox probado con el token OAuth2: funciona por cabecera Bearer; el mensaje `auth` responde 402.
 - [x] 04-nov · El frontend ya consume ms03 (`FrontEnd`, rama `feat/frontend/cotizaciones-reales`): adapta el formato de `contratos.md` en `core/cotizaciones.ts`.
+- [x] 08-nov · **Histórico persistente y estadísticas (S5-09 · AUD-164):** barras diarias en db03 (`mdb_mercado.barras_diarias`, Decimal128, índice único `ticker_t`) con descarga incremental; `GET /acciones/{ticker}/indicadores?ventana=` con media, varianza, desviación, volatilidad diaria y anual, SMA 20/50/200, entropía y comportamiento medio, verificadas contra pandas y numpy; `/historico` suma desviación, volatilidad y entropía del rango. Apunte `2026-11-08-historico-y-estadisticas.md`.
 
 ## Pendiente
 
@@ -34,4 +35,5 @@ Estados: `[ ]` pendiente · `[~]` en curso · `[x]` hecho (con fecha).
 - [ ] Con el streaming en la VPS, actualizar `cot:{ticker}` con cada trade de los tickers escuchados (AUD-197): hoy el streaming solo publica en Pub/Sub.
 - [ ] Verificar en la VPS, con el mercado abierto, que llegan ticks de IEX y cuántos símbolos admite de verdad la cuenta del sandbox (se asumió 30, el límite de IEX gratis).
 - [ ] Alpaca admite una sola conexión de streaming por cuenta: si alguien corre ms03 en local con las mismas credenciales mientras corre la VPS, una de las dos recibe 406 y reintenta. En local usar `PROVEEDOR_COTIZACIONES=falso` o `STREAMING_HABILITADO=false`.
-- [ ] Histórico persistente y estadísticas avanzadas en db03 (varianza, volatilidad, medias móviles; S5-09).
+- [ ] Precalentar las series de las acciones habilitadas (lista de ms02) para que ms07 no espere la primera descarga.
+- [ ] ms07: leer `comportamiento` (o `barras_diarias` directo, con su usuario de solo lectura) para comparar contra el comportamiento medio (S6-03).

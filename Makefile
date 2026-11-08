@@ -3,6 +3,8 @@
 #   make calidad       go build + go vet + staticcheck + golangci-lint + pruebas (cobertura >= 80 %)
 #   make integracion   levanta ms03 con el proveedor falso y caché en memoria y corre la colección Postman
 #   make local         levanta ms03 en local con el proveedor falso
+# Con MONGO_URL_PRUEBAS=mongodb://localhost:27017 las pruebas también cubren el almacén
+# de series en MongoDB (db03); sin ella esas pruebas se saltan.
 
 STATICCHECK   ?= honnef.co/go/tools/cmd/staticcheck@v0.7.0
 GOLANGCI_LINT ?= github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.0

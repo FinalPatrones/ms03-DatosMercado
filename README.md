@@ -112,6 +112,8 @@ El day trading depende de ver precios en tiempo real. Si cada servicio hablara d
 | `STREAMING_MAX_TICKERS` | `30` | Tope de símbolos por sesión (IEX gratuito: 30). |
 | `STREAMING_INTERVALO_PUBLICACION` | `250ms` | Cada cuánto se publican los ticks acumulados. |
 | `STREAMING_INTERVALO_DEMANDA` | `2s` | Cada cuánto se revisan los canales con suscriptores. |
+| `MONGO_URL` | vacío → series en memoria | db03 (`mdb_mercado`). En la VPS llega en `ms03.datos.env` (inf05). |
+| `SERIES_FRESCURA` | `1h` | Cada cuánto se piden a Alpaca las barras diarias nuevas de un ticker. |
 
 ## Ejecución local
 

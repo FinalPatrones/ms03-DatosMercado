@@ -13,6 +13,8 @@ import (
 	_ "time/tzdata"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/FinalPatrones/ms03-DatosMercado/internal/estadisticas"
 )
 
 // Rango del gráfico.
@@ -107,6 +109,12 @@ type Estadisticas struct {
 	// Variacion del primer cierre al último, en valor y en porcentaje.
 	Variacion    decimal.Decimal `json:"variacion"`
 	VariacionPct decimal.Decimal `json:"variacionPct"`
+	// Desviacion estándar muestral de los cierres; nil con menos de dos barras.
+	Desviacion *decimal.Decimal `json:"desviacion,omitempty"`
+	// VolatilidadPct: desviación de los rendimientos logarítmicos entre barras, en %.
+	VolatilidadPct *decimal.Decimal `json:"volatilidadPct,omitempty"`
+	// Entropia normalizada (0–1) de esos rendimientos (paquete estadisticas).
+	Entropia *decimal.Decimal `json:"entropia,omitempty"`
 }
 
 // Historico de una acción en un rango.
@@ -205,5 +213,22 @@ func calcular(barras []Barra) Estadisticas {
 	if primera.Cierre.IsPositive() {
 		e.VariacionPct = e.Variacion.Mul(cien).DivRound(primera.Cierre, 4)
 	}
+	puntos := make([]estadisticas.Punto, len(barras))
+	for i, b := range barras {
+		puntos[i] = estadisticas.Punto{Cierre: b.Cierre.InexactFloat64()}
+	}
+	r := estadisticas.Calcular(puntos, nil, false)
+	e.Desviacion = redondear(r.Desviacion, 1, 4)
+	e.VolatilidadPct = redondear(r.VolatilidadPeriodo, 100, 4)
+	e.Entropia = redondear(r.EntropiaNormalizada, 1, 4)
 	return e
+}
+
+// redondear pasa un float a decimal (por un factor) con los decimales dados.
+func redondear(v *float64, factor float64, decimales int32) *decimal.Decimal {
+	if v == nil {
+		return nil
+	}
+	d := decimal.NewFromFloat(*v * factor).Round(decimales)
+	return &d
 }

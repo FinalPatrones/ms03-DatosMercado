@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 
 	"github.com/FinalPatrones/ms03-DatosMercado/internal/historico"
 )
@@ -57,6 +58,9 @@ type EstadisticasJSON struct {
 	MaximoEn     time.Time `json:"maximoEn"`
 	Variacion    string    `json:"variacion"`
 	VariacionPct string    `json:"variacionPct"`
+	Desviacion   *string   `json:"desviacion" example:"3.41" description:"Desviación estándar muestral de los cierres (n − 1); null con menos de dos barras."`
+	Volatilidad  *string   `json:"volatilidadPct" example:"1.27" description:"Desviación de los rendimientos logarítmicos entre barras consecutivas, en % (sin anualizar)."`
+	Entropia     *string   `json:"entropia" example:"0.83" description:"Entropía de Shannon normalizada (0–1) de esos rendimientos: 0 = siempre el mismo movimiento, 1 = lo más impredecible."`
 }
 
 // HistoricoJSON es la respuesta de GET /historico/{ticker}.
@@ -90,7 +94,18 @@ func historicoAJSON(h historico.Historico) HistoricoJSON {
 			Minimo:   e.Minimo.StringFixed(decimales), MinimoEn: e.MinimoEn,
 			Maximo: e.Maximo.StringFixed(decimales), MaximoEn: e.MaximoEn,
 			Variacion: e.Variacion.StringFixed(decimales), VariacionPct: e.VariacionPct.StringFixed(decimales),
+			Desviacion: fijo(e.Desviacion, decimales), Volatilidad: fijo(e.VolatilidadPct, decimales),
+			Entropia: fijo(e.Entropia, decimales),
 		},
 		Fuente: h.Fuente, ObtenidoEn: h.ObtenidoEn, Desactualizado: h.Desactualizado,
 	}
+}
+
+// fijo serializa un decimal opcional con los decimales dados.
+func fijo(d *decimal.Decimal, n int32) *string {
+	if d == nil {
+		return nil
+	}
+	t := d.StringFixed(n)
+	return &t
 }
